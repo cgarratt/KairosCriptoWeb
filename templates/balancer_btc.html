@@ -1,17 +1,19 @@
 <section class="balancer-distribution btc-rotation" aria-labelledby="rotation-title">
   <h3 id="rotation-title">Acumulación de BTC</h3>
-  <p>Se evalúa la ganancia después de las ventas en USDT. Si una rotación verificada coincide con una compra del mismo token, se suspende la compra. El peso de BTC no limita la rotación.</p>
-  <p>Las propuestas estimadas requieren aprobación. No modifican compras ni pesos proyectados. Con una base válida, cero indica que no hay excedente o cupo disponible. N/D indica información pendiente.</p>
+  {% set proposals = payload.btc_rows | selectattr('units', 'number') | selectattr('units', 'gt', 0) | selectattr('gross', 'number') | selectattr('gross', 'gt', 0) | list %}
   {% if not payload.btc_ready %}
   <p role="status">Evaluación N/D. Revisar conciliación y política de acumulación en el MASTER.</p>
   {% elif not payload.btc_rows|rejectattr('gain','none')|list %}
   <p role="status">Base en BTC pendiente de conciliación. El rebalanceo ordinario sigue disponible.</p>
-  {% endif %}
+  {% elif not proposals %}
+  <p role="status">No hay rotaciones propuestas hacia BTC en este momento.</p>
+  {% else %}
+  <p>Las propuestas estimadas requieren aprobación. Solo las rotaciones verificadas suspenden compras del mismo token en USDT. El peso de BTC no limita la rotación.</p>
   <div class="balancer-card">
     <table data-sort-disabled="true" aria-label="Rotaciones propuestas por token">
       <thead><tr><th scope="col">Token</th><th scope="col">Evaluación</th><th scope="col" class="balancer-num">Unidades</th><th scope="col" class="balancer-num">BTC brutos</th></tr></thead>
       <tbody>
-      {% for row in payload.btc_rows %}
+      {% for row in proposals %}
         <tr class="balancer-token">
           <th scope="row">{{ row.token }}</th>
           <td>{% if row.gain is not none %}<strong class="btc-kind">{{ 'Estimación' if row.estimated else 'Base verificada' }}</strong><br>{% endif %}{{ row.label }}
@@ -28,4 +30,5 @@
     </table>
   </div>
   <p>La diferencia en BTC se calcula con los precios spot de cada token y BTC en USDT del mismo corte MCP · {{ payload.generated_at }}. Sin plan conciliado, la estimación simula un plan nuevo y descuenta las ventas en USDT y las reservas publicadas. Las rotaciones excluyen HODL, Core y reservas. Importes antes de comisiones y deslizamiento.</p>
+  {% endif %}
 </section>

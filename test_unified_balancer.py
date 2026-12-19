@@ -105,6 +105,31 @@ class Unified(unittest.TestCase):
             self.assertIn('0.04500000',html)
             self.assertIn('data-balancer-weights',html)
 
+    def test_rotation_display_only(self):
+        env = Environment(loader=FileSystemLoader(Path(__file__).parent/'templates'),autoescape=True)
+        env.globals.update(url_for=lambda *a,**k:'/', request=type('Request',(),{'path':'/pwa/balancer'}))
+        for name in ('balancer.html','pwa/balancer.html'):
+            template = env.get_template(name)
+            run, rows, state, entry = setup_case()
+            def section():
+                return template.render(payload=run()).split('id="rotation-title"')[1].split('</section>')[0]
+            self.assertIn('Base verificada', section())
+            self.assertNotIn('SOL', section())
+            entry.update(kind='HYBRID',verified=False,estimatedBTC=.1)
+            self.assertIn('Estimación', section())
+            self.assertIn('ETH', section())
+            self.assertNotIn('SOL', section())
+            for cost in (.15,.16):
+                entry['estimatedBTC']=cost
+                self.assertIn('No hay rotaciones propuestas', section())
+                self.assertNotIn('<table', section())
+            entry['estimatedBTC']=.1
+            rows[1].update(exchange_units=0.,core_units=15.)
+            self.assertNotIn('ETH', section())
+            entry['snapshot']='old'
+            self.assertIn('pendiente de conciliación', section())
+            self.assertNotIn('<table', section())
+
     def test_estimate_is_an_alternative_only(self):
         run, rows, state, h = setup_case()
         h.update(kind='HYBRID', verified=False, estimatedBTC=.1)
