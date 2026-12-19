@@ -105,5 +105,49 @@ class Unified(unittest.TestCase):
             self.assertIn('0.04500000',html)
             self.assertIn('data-balancer-weights',html)
 
+    def test_estimate_is_an_alternative_only(self):
+        run, rows, state, h = setup_case()
+        h.update(kind='HYBRID', verified=False, estimatedBTC=.1)
+        del h['plan'], h['principalBTC']
+        result = run()
+        item = result['btc_rows'][0]
+        self.assertTrue(item['estimated'] and item['alternative'])
+        self.assertAlmostEqual(item['units'], 4.5)
+        self.assertAlmostEqual(item['gross'], .045)
+        self.assertIsNone(result['btc_total'])
+        h['snapshot'] = 'previous'
+        other = run()
+        self.assertIsNone(other['btc_rows'][0]['units'])
+        for k in ('sells','buys','conditional_buys','final_weights','remaining_budget'):
+            self.assertEqual(result[k], other[k])
+
+    def test_estimated_caps(self):
+        run, rows, state, h = setup_case(eth=38., reserved=1., filled=2.)
+        h.update(kind='HYBRID', verified=False, estimatedBTC=.01)
+        result = run()
+        ordinary = result['sells'][0]['units']
+        self.assertGreater(ordinary, 0)
+        self.assertAlmostEqual(result['btc_rows'][0]['units'] + ordinary, 38*.3-3.)
+        del h['plan']
+        self.assertAlmostEqual(run()['btc_rows'][0]['units'] + ordinary, 38*.3-1.)
+        rows[1].update(exchange_units=2.,core_units=36.)
+        self.assertEqual(run()['btc_rows'][0]['units'],0.)
+
+    def test_estimate_zero_and_pending(self):
+        run, rows, state, h = setup_case(reserved=1.)
+        h.update(kind='HYBRID', verified=False, estimatedBTC=.16)
+        del h['plan']
+        for cost in (.16,.15):
+            h['estimatedBTC']=cost
+            row = run()['btc_rows'][0]
+            self.assertEqual((row['units'],row['gross']), (0.,0.))
+        h['estimatedBTC']=.13
+        self.assertAlmostEqual(run()['btc_rows'][0]['units'],1.)
+        state['snapshot']['pending_buy_tokens']=['ETH']
+        self.assertIsNone(run()['btc_rows'][0]['gross'])
+        state['snapshot'].clear()
+        h['plan']={}
+        self.assertIsNone(run()['btc_rows'][0]['units'])
+
 if __name__=='__main__':
     unittest.main()

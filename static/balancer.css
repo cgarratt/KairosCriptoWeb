@@ -119,3 +119,31 @@
   .balancer-view .balancer-custody table .balancer-token td { white-space: normal; }
   .balancer-view .balancer-custody table .balancer-num { overflow-wrap: anywhere; }
 }
+
+/* BTC rotation shares the desktop table and privacy controls across both routes. */
+.balancer-view .btc-rotation .btc-kind { color: var(--balancer-blue); }
+.balancer-view .btc-rotation table .balancer-token td:nth-child(2) { white-space: normal; }
+@media (max-width: 760px) {
+  .balancer-view .btc-rotation table,
+  .balancer-view .btc-rotation tbody,
+  .balancer-view .btc-rotation tfoot { display: block; width: 100%; min-width: 0; }
+  .balancer-view .btc-rotation thead {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+  }
+  .balancer-view .btc-rotation tr {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: .9rem; gap: .55rem; border-bottom: 1px solid var(--balancer-divider);
+  }
+  .balancer-view .btc-rotation table tr > :is(th,td) {
+    position: static; width: auto; min-width: 0; padding: 0; white-space: normal;
+    text-align: left; overflow-wrap: anywhere; border: 0; font-size: .92rem;
+  }
+  .balancer-view .btc-rotation table tr > th { font-size: 1rem; }
+  .balancer-view .btc-rotation table tr > :nth-child(2) { text-align: right; }
+  .balancer-view .btc-rotation tbody tr > :is(th,td:nth-child(2)) { grid-column: 1 / -1; }
+  .balancer-view .btc-rotation table tbody tr > td:nth-child(2) { text-align: left; }
+  .balancer-view .btc-rotation td[data-label]::before {
+    content: attr(data-label); display: block; color: var(--muted); font-size: .8rem; margin-bottom: .2rem;
+  }
+  .balancer-view .btc-rotation tbody tr > td:last-child { text-align: right; }
+}
