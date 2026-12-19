@@ -41,11 +41,37 @@ def date_iso(value):
     return text
 
 
+def cl_date_iso(value):
+    """Read the canonical UTC day or a legacy, timezone-aware ISO timestamp.
+
+    Only the CL reader accepts legacy timestamps; other pivot dates retain
+    their strict day contract. The evidence column retains the original time.
+    """
+    from datetime import datetime, timezone
+    import re
+
+    try:
+        return date_iso(value)
+    except WavePivotError:
+        text = str(value).strip()
+        if not re.fullmatch(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)', text):
+            raise WavePivotError('Fecha CL inválida: requiere día UTC o timestamp ISO con zona')
+        try:
+            instant = datetime.fromisoformat(text.replace('Z', '+00:00'))
+            return instant.astimezone(timezone.utc).date().isoformat()
+        except (ValueError, OverflowError) as exc:
+            raise WavePivotError('Fecha CL inválida: timestamp ISO fuera de rango') from exc
+
+
 def wave_row(row):
-    output={'cycle_low':cell(row,1),'cl_date':date_iso(cell(row,2)),'waves':{}}
+    try:
+        cl_day = cl_date_iso(cell(row,2))
+    except WavePivotError as exc:
+        raise WavePivotError(f'07_PIVOTES: {row[0]} Fecha CL inválida') from exc
+    output={'cycle_low':cell(row,1),'cl_date':cl_day,'waves':{}}
     cl_status=normalized_status(cell(row,CL_STATUS_COL))
     if cl_status not in CL_STATES:raise WavePivotError(f'{row[0]} CL: estado no permitido')
-    if cl_status!='PROPUESTO' and (cell(row,1) is None or date_iso(cell(row,2)) is None):
+    if cl_status!='PROPUESTO' and (cell(row,1) is None or cl_day is None):
         raise WavePivotError(f'{row[0]} CL: validación requiere precio y fecha')
     output['cl_status']=cl_status
     for wave in WAVES:
