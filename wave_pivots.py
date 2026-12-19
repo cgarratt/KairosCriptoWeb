@@ -54,7 +54,7 @@ def cl_date_iso(value):
         return date_iso(value)
     except WavePivotError:
         text = str(value).strip()
-        if not re.fullmatch(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})', text):
+        if not re.fullmatch(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)', text):
             raise WavePivotError('Fecha CL inválida: requiere día UTC o timestamp ISO con zona')
         try:
             instant = datetime.fromisoformat(text.replace('Z', '+00:00'))
