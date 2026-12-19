@@ -38,7 +38,7 @@ from kairos_sheets_features import (
 )
 
 BASE = Path(__file__).parent
-APP_VERSION = '4.8.40'  # product release; distinct from Sheets schema_version=5.0.0
+APP_VERSION = '4.9.0'  # product release; distinct from Sheets schema_version=5.0.0
 app = Flask(__name__)
 # A dedicated administrator login is required; NEVER fall back to the Basic web password.
 app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE='Strict',
@@ -1599,9 +1599,7 @@ def balancer_custody_report(rows):
 
 
 def balancer_report(d, observed):
-    """Simulate sales first, then purchases with the reserve and sale proceeds."""
-    from orders_inbox import allocate_infra_buys, overweight_sell_plan
-
+    from unified_balancer import consolidate
     rows = sorted(_active_rows(d['rows']), key=lambda row: row['value'], reverse=True)
     parameters = g.kairos_state['parameters']
     budgets = budgets_from_master(parameters, d['usdt_total'], d['trading_reserve'],
@@ -1609,48 +1607,8 @@ def balancer_report(d, observed):
     reserve = budgets['balancer_max']
     band = relative_band(parameters)
 
-    sales = [sale for sale in overweight_sell_plan(rows, band) if sale['value'] > 0]
-    sale_total = sum(sale['value'] for sale in sales)
-    sold = {sale['token']: sale['value'] for sale in sales}
-    after_sales = [{**row, 'value': row['value'] - sold.get(row['token'], 0.)}
-                   for row in rows]
-    crypto_after_sales = sum(row['value'] for row in after_sales)
-    for row in after_sales:
-        row['weight'] = row['value'] / crypto_after_sales if crypto_after_sales else 0.
-        row['drift_pp'] = (row['weight'] - row['target']) * 100
-
-    budget = reserve + sale_total
-    buys = allocate_infra_buys(after_sales, budget, band)
-    prices = {row['token']: row['price'] for row in rows}
-    for buy in buys:
-        buy['units'] = buy['value'] / prices[buy['token']]
-    buy_total = sum(buy['value'] for buy in buys)
-    bought = {buy['token']: buy['value'] for buy in buys}
-    final_crypto = crypto_after_sales + buy_total
-    final_weights = [
-        {
-            'token': row['token'],
-            'current': row['weight'],
-            'target': row['target'],
-            'post': (row['value'] - sold.get(row['token'], 0.) + bought.get(row['token'], 0.))
-                    / final_crypto if final_crypto else None,
-        }
-        for row in rows
-    ]
-    return {
-        'generated_at': observed,
-        'snapshot_note': d['note'],
-        'sells': sales,
-        # The orders inbox uses only the current, published reserve for BUY.
-        'buys': allocate_infra_buys(rows, reserve, band),
-        'conditional_buys': buys,
-        'sale_total': sale_total,
-        'reserve': reserve,
-        'budget': budget,
-        'buy_total': buy_total,
-        'remaining_budget': max(0., budget - buy_total),
-        'final_weights': final_weights,
-    }
+    return {**consolidate(rows, reserve, band, g.kairos_state),
+            'generated_at': observed, 'snapshot_note': d['note']}
 
 
 @app.context_processor

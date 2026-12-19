@@ -78,7 +78,7 @@ def sell_capacity_usdt(row):
                                        row['exchange_units'], row.get('reserved_sell_units', 0))
 
 
-def overweight_sell_plan(rows, band_pp):
+def overweight_sell_plan(rows, band_pp, *, limits=None):
     """Stage-1 proportional target convergence; most OVER first, reevaluate.
 
     Completely independent of Fibonacci and of a target USDT percentage.
@@ -89,7 +89,8 @@ def overweight_sell_plan(rows, band_pp):
     targets=[_checked(r['target'],f"{r['token']} target") for r in rows]
     if abs(sum(targets)-1)>1e-7:
         raise ValueError('DATA ERROR: targets cripto != 100%')
-    limits=[sell_capacity_usdt(r) for r in rows]
+    limits=[sell_capacity_usdt(r) if limits is None else
+            _checked(limits[r['token']], 'remaining units') * r['price'] for r in rows]
     used=[0.]*len(rows)
     for _ in range(max(12, len(rows)*8)):
         crypto=sum(values)
@@ -114,7 +115,7 @@ def overweight_sell_plan(rows, band_pp):
             and r['drift_pp']>r.get('drift_band_pp',band)]
 
 
-def allocate_infra_buys(rows, budget, band_pp):
+def allocate_infra_buys(rows, budget, band_pp, *, excluded=()):
     """Balance BUY-only, capped by final token target after *all* simulated BUYs.
 
     Total allowable B solves B <= sum_i(gap_i + target_i * B), where i
@@ -131,7 +132,7 @@ def allocate_infra_buys(rows, budget, band_pp):
     for row in rows:
         value=_checked(row['value'],f"{row['token']} valuation")
         target=_checked(row['target'],f"{row['token']} target")
-        if target>1 or target<=0:continue
+        if target>1 or target<=0 or row['token'] in excluded:continue
         if 100*(value/crypto-target)<-row.get('drift_band_pp',band)-1e-8:
             gap=max(0.,target*crypto-value)
             candidates.append((row,gap,target))
