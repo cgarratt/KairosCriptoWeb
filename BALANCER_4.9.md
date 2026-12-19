@@ -1,0 +1,21 @@
+# KairosCriptoWeb 4.9.0 · Balancer unificado
+
+Rutas existentes /mode/balancer y /pwa/balancer. Cambio compatible con las plantillas y privacidad compartidas. Sin cambios de rutas globales, órdenes, KAC, reservas o saldos. La vista usa las observaciones MCP en USDT ya validadas por el servidor. El cociente de ambos precios es indicativo y no garantiza ejecución en un par directo.
+
+## Plan simulado
+
+1. Conservar la banda relativa publicada y el algoritmo de ventas SOBRE. Compartir el cupo inicial por Tier, excluir BTC y las compras reales pendientes. El inventario publicado ya refleja fills conciliados.
+2. Descontar ventas ordinarias a costo medio. Calcular el excedente residual, restar compromisos de ganancia una sola vez y limitar la rotación a Exchange libre y al cupo restante. La ganancia verificada no depende de ponderaciones. Una base válida sin plan conciliado permite advertir el conflicto, con cantidad N/D. Si el cupo es cero y no hay ventas pendientes, no existe venta adicional en conflicto. No cancelar órdenes existentes.
+3. Simular el traslado de valor hacia BTC antes de distribuir el presupuesto condicional de USDT. Excluir de compras los activos con venta propuesta o pendiente y los conflictos verificados. Repartir solo entre déficits válidos. Las rotaciones no generan efectivo para otras compras. La bandeja de propuestas ordinarias solo considera la reserva actual. Los ingresos brutos simulados nunca se acreditan.
+4. Mostrar el peso posterior de cada activo. Las propuestas de custodia se mantienen independientes. Antes de operar, conciliar fills, comisiones, precisión del mercado, disponibilidad por plataforma y volver a calcular.
+
+## Datos privados de solo lectura
+
+Se reutiliza el lector de 12_PARAMETROS_KAIROS. Las cuatro reglas BTC_ACCUMULATION deben estar aprobadas. La clave opcional BTC_ACCUMULATION_BASE_<ticker> (PUMP en lugar de PUMPFUN) requiere módulo BALANCER y estado APROBADO. Su valor es JSON privado. Nunca publicar evidencia ni posiciones en el repositorio. No se crean filas automáticamente.
+
+- snapshot debe coincidir con snapshot_id de 01_CONTROL. token y units deben coincidir exactamente con la posición activa. evidence es una referencia de auditoría obligatoria.
+- Para kind VERIFIED se exige verified verdadero y principalBTC positivo, después de disposiciones ordinarias y manteniendo el principal tras retiros exclusivos de ganancia. plan contiene start, filled, reserved, pending y pendingProfitUnits en unidades. reserved debe coincidir con las reservas SELL del MASTER. pending incluye pendingProfitUnits. Actualizar la evidencia al cambiar el plan o el snapshot.
+- Para kind HYBRID se exige verified falso y estimatedBTC positivo, el total estimado de la posición. Nunca usar la estimación como base verificada.
+- Sin evidencia se informa N/D y continúa la estrategia ordinaria. La publicación de bases nuevas exige conciliación independiente. No se incluyen datos de usuario ni se escribe en Sheets.
+
+Pruebas desde la raíz con python -m unittest -v test_unified_balancer. Dependencias de la aplicación existente. Revertir el commit íntegro para restaurar el comportamiento anterior. No se requiere migración de datos.

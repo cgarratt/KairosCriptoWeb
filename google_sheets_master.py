@@ -454,7 +454,10 @@ def parse_master(raw, *, valuation_only=False):
     # 05_ORDENES/06_FILLS and the next published snapshot are reconciled.
     reservations={};reserved_buy_usdt=0.;workflow_pending=[];foreign_quote_pending=False
     reserved_buy_by_venue={};pending_foreign_quotes=[]
+    pending_buy_tokens=set()
     for venue,token,side,qty,budget,key in pending_ledger:
+        if side=='BUY':
+            pending_buy_tokens.add('PUMP' if token=='PUMPFUN' else token)
         if side=='BUY':
             if token=='HYPE' and venue=='Hyperliquid':
                 foreign_quote_pending=True  # HYPE USDC: do not treat as USDT
@@ -482,6 +485,7 @@ def parse_master(raw, *, valuation_only=False):
             if qty==0:qty=_number(entry['unidades_ejecutadas'],'workflow filled qty')
             if gross==0:gross=_number(entry['importe_ejecutado'],'workflow filled amount')
             if side=='BUY':
+                pending_buy_tokens.add('PUMP' if token=='PUMPFUN' else token)
                 if entry['moneda_cotizada']!='USDT':
                     # Exchange USDC is not USDT. Treat pending HYPE quotes as a
                     # global simulation hold, never as new cash/real transfer.
@@ -566,6 +570,7 @@ def parse_master(raw, *, valuation_only=False):
               'kairos_operating_USDT_before_commitments':operating,
               'liquidity_venues_USDT':venues,'units_snapshot_as_of':ctrl['fecha_corte'],
               'reserved_buy_usdt':reserved_buy_usdt+quarantined_venue_usdt,
+              'pending_buy_tokens':sorted(pending_buy_tokens),
               'reserved_buy_usdt_verified':reserved_buy_usdt,
               'reserved_buy_usdt_by_venue':reserved_buy_by_venue,
               'foreign_quote_pending':pending_foreign_quotes,

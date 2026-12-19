@@ -39,9 +39,10 @@
     </table>
   </div>
 
+  {% if payload.btc_rows %}{% include "balancer_btc.html" %}{% endif %}
   <div class="balancer-distribution">
     <h3>Distribución después del Balancer</h3>
-    <p>Pesos sobre el valor de los tokens, tras simular las ventas y las compras.</p>
+    <p>Pesos sobre el valor de los tokens, tras simular ventas, rotaciones a BTC y compras.</p>
     {% set posts = payload.final_weights | map(attribute='post') | reject('none') | list %}
     {% set chart_max = ([0.01] + posts + (payload.final_weights | map(attribute='target') | list)) | max %}
     <div class="balancer-card">
