@@ -1,4 +1,4 @@
-"""KairosCripto 4.9.0. One read-only plan per published snapshot and MCP observation."""
+"""KairosCripto 4.9.1. One read-only plan per published snapshot and MCP observation."""
 import json
 import math
 from orders_inbox import (allocate_infra_buys, overweight_sell_plan,
@@ -96,7 +96,7 @@ def consolidate(rows, reserve, band, state):
         if t == 'BTC':
             continue
         h, plan = entries[t], plans[t]
-        info = dict(token=t, label='Base N/D', units=None, gross=None, gain=None, conflict=False)
+        info = dict(token=t, label='Base N/D', units=None, gross=None, gain=None, conflict=False, estimated=False, alternative=False)
         rotations.append(info)
         if not h:
             continue
@@ -109,28 +109,37 @@ def consolidate(rows, reserve, band, state):
         if math.isclose(units * rate, base, rel_tol=1e-12):
             gain = 0.
         info['gain'] = gain
-        if not h['verified']:
-            info['label'] = 'Estimación'
-            continue
+        estimated = not h['verified']
+        info['estimated'] = estimated
         if gain <= 0:
             info.update(label='Sin excedente', units=0., gross=0.)
             continue
+        if estimated:
+            # Informational only. Use the published free allowance for a new
+            # scenario, never assume pending sales released any principal.
+            cap, plan = _capacity(r, h)
+            cap = min(cap, limits[t], units - r['hodl_units'] - r['core_units'])
+        else:
+            cap = limits[t]
         info['label'] = 'Verificar plan'
         if t in pending_buy:
             info['label'] = 'Compra pendiente'
-        elif plan is not None:
-            # Pending ordinary sales release average cost. Pending sweeps
-            # consume profit at full value without releasing principal.
-            held = plan['pendingProfitUnits']
-            remaining = max(0., units - ordinary - (plan['pending'] - held))
-            excess = max(0., remaining * (1 - base / (units * rate)) - held)
-            qty = min(max(0., limits[t] - ordinary), excess)
+        elif plan is not None or (estimated and 'plan' not in h):
+            if plan is None:
+                excess = max(0., gain / rate - r['reserved_sell_units'])
+            else:
+                held = plan['pendingProfitUnits']
+                remaining = max(0., units - ordinary - (plan['pending'] - held))
+                excess = max(0., remaining * (1 - base / (units * rate)) - held)
+            qty = min(max(0., cap - ordinary), excess)
             if qty < 1e-12 * units:
                 qty = 0.
             info.update(units=qty, gross=qty * rate,
-                        label='Rotar a BTC' if qty else 'Sin cupo adicional')
-            if qty:
+                        label='Rotación propuesta' if qty else 'Sin cupo adicional')
+            if qty and not estimated:
                 moved[t] = qty * r['price']
+        if estimated:
+            continue
         if info['units'] is None or info['units'] > 0 or r['reserved_sell_units']:
             blocked.add(t)
             info['conflict'] = r['drift_pp'] < -r['drift_band_pp'] - 1e-8
@@ -143,6 +152,9 @@ def consolidate(rows, reserve, band, state):
     for b in buys:
         b['units'] = b['value'] / prices[b['token']]
     purchased = {b['token']: b['value'] for b in buys}
+    for item in rotations:
+        if item['estimated'] and item['units'] and purchased.get(item['token'], 0.) > 0:
+            item['alternative'] = True
     spent = sum(purchased.values())
     final = subtotal + spent
     weights = [dict(token=r['token'], current=before['weight'], target=r['target'],

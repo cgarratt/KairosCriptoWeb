@@ -1,6 +1,7 @@
-<section class="balancer-distribution" aria-labelledby="rotation-title">
+<section class="balancer-distribution btc-rotation" aria-labelledby="rotation-title">
   <h3 id="rotation-title">Acumulación de BTC</h3>
   <p>Se evalúa la ganancia después de las ventas en USDT. Si una rotación verificada coincide con una compra del mismo token, se suspende la compra. El peso de BTC no limita la rotación.</p>
+  <p>Las propuestas estimadas requieren aprobación. No modifican compras ni pesos proyectados. Con una base válida, cero indica que no hay excedente o cupo disponible. N/D indica información pendiente.</p>
   {% if not payload.btc_ready %}
   <p role="status">Evaluación N/D. Revisar conciliación y política de acumulación en el MASTER.</p>
   {% elif not payload.btc_rows|rejectattr('gain','none')|list %}
@@ -13,17 +14,18 @@
       {% for row in payload.btc_rows %}
         <tr class="balancer-token">
           <th scope="row">{{ row.token }}</th>
-          <td>{{ row.label }}{% if row.conflict %}<br><strong>Compra suspendida</strong>{% endif %}
+          <td>{% if row.gain is not none %}<strong class="btc-kind">{{ 'Estimación' if row.estimated else 'Base verificada' }}</strong><br>{% endif %}{{ row.label }}
+          {% if row.alternative %}<br><strong>Alternativa a la compra en USDT</strong>{% endif %}{% if row.conflict %}<br><strong>Compra suspendida</strong>{% endif %}
           {% if row.gain is not none %}<br><small data-private="money">{{ '{:+.8f}'.format(row.gain) }} BTC</small>{% endif %}</td>
-          <td class="balancer-num" data-private="units">{{ '{:,.8f}'.format(row.units).rstrip('0').rstrip('.') if row.units is not none else 'N/D' }}</td>
-          <td class="balancer-num" data-private="money">{{ '{:.8f}'.format(row.gross) if row.gross is not none else 'N/D' }}</td>
+          <td class="balancer-num" data-label="Unidades" data-private="units">{{ '{:,.8f}'.format(row.units).rstrip('0').rstrip('.') if row.units is not none else 'N/D' }}</td>
+          <td class="balancer-num" data-label="BTC brutos" data-private="money">{{ '{:.8f}'.format(row.gross) if row.gross is not none else 'N/D' }}</td>
         </tr>
       {% endfor %}
       </tbody>
       {% if payload.btc_total is not none %}
-      <tfoot><tr class="balancer-subtotal"><th scope="row" colspan="3">BTC adicionales simulados</th><td class="balancer-num" data-private="money">{{ '{:.8f}'.format(payload.btc_total) }}</td></tr></tfoot>
+      <tfoot><tr class="balancer-subtotal"><th scope="row" colspan="3">BTC simulados con base verificada</th><td class="balancer-num" data-private="money">{{ '{:.8f}'.format(payload.btc_total) }}</td></tr></tfoot>
       {% endif %}
     </table>
   </div>
-  <p>La diferencia en BTC se calcula con los precios spot de cada token y BTC en USDT del mismo corte MCP · {{ payload.generated_at }}. Las estimaciones no activan ventas. Las rotaciones excluyen HODL, Core y reservas. Importes antes de comisiones y deslizamiento.</p>
+  <p>La diferencia en BTC se calcula con los precios spot de cada token y BTC en USDT del mismo corte MCP · {{ payload.generated_at }}. Sin plan conciliado, la estimación simula un plan nuevo y descuenta las ventas en USDT y las reservas publicadas. Las rotaciones excluyen HODL, Core y reservas. Importes antes de comisiones y deslizamiento.</p>
 </section>

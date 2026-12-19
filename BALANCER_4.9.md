@@ -19,3 +19,9 @@ Se reutiliza el lector de 12_PARAMETROS_KAIROS. Las cuatro reglas BTC_ACCUMULATI
 - Sin evidencia se informa N/D y continúa la estrategia ordinaria. La publicación de bases nuevas exige conciliación independiente. No se incluyen datos de usuario ni se escribe en Sheets.
 
 Pruebas desde la raíz con python -m unittest -v test_unified_balancer. Dependencias de la aplicación existente. Revertir el commit íntegro para restaurar el comportamiento anterior. No se requiere migración de datos.
+
+## 4.9.1 · Alternativas estimadas
+
+Una base híbrida permite calcular cantidades ilustrativas antes de gastos. Si no hay plan vinculado se simula un plan nuevo sobre el saldo publicado. El límite descuenta ventas ordinarias y reservas, considerando conservadoramente cada unidad reservada como ganancia comprometida. Si existe plan se respeta el cupo acumulado. Una compra pendiente o un plan inválido deja la cantidad positiva en N/D. Con base válida y retorno no positivo se muestran ceros. Las alternativas nunca se suman al total verificado, cambian la distribución proyectada, generan órdenes ni sustituyen una compra sin aprobación.
+
+En pantallas de hasta 760 px cada posición ocupa una ficha con token, evaluación, unidades y BTC brutos. Se mantienen los controles de privacidad y la tabla de escritorio.
