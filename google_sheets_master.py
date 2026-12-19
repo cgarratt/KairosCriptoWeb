@@ -659,6 +659,9 @@ def public_failure_code(exc):
         return 'GOOGLE_SHEETS_HTTP_'+code if code.isdigit() else 'GOOGLE_SHEETS_HTTP_ERROR'
     if 'incomplete batchGet' in msg or 'unavailable' in msg:
         return 'GOOGLE_SHEETS_INCOMPLETE'
+    match = re.fullmatch(r'07_PIVOTES: ([A-Z]+) Fecha CL inválida', msg)
+    if match and match.group(1) in SYMBOLS:
+        return 'PIVOT_CL_DATE_INVALID_' + match.group(1)
     if msg.startswith('orders:') or msg.startswith('fills:'):
         return 'ORDERS_FILLS_RECONCILIATION_REQUIRED'
     if 'PUBLICADO' in msg or 'publication' in msg:
