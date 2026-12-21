@@ -30,24 +30,25 @@ class Unified(unittest.TestCase):
     def test_priority_and_accounting(self):
         run, rows, state, h = setup_case()
         r = run()
-        self.assertEqual(r, run())
-        self.assertTrue(r['btc_rows'][0]['conflict'])
-        self.assertAlmostEqual(r['btc_total'], .045)
-        self.assertAlmostEqual(r['final_weights'][0]['post'],54.5/107)
+        self.assertEqual(r,run())
+        self.assertEqual(r['btc_rows'][0]['units'],0)
+        self.assertEqual(r['btc_rows'][0]['label'],'Prioridad USDT')
+        for field in ('buys','conditional_buys'):
+            self.assertIn('ETH',[x['token'] for x in r[field]])
+        self.assertTrue(any(b['token']=='ETH' for b in portfolio_candidates({'rows':rows},r)))
         self.assertAlmostEqual(sum(x['post'] for x in r['final_weights']),1.)
         self.assertEqual(r['budget'],12)
-        for x in ['conditional_buys','buys']:
-            self.assertEqual([b['token'] for b in r[x]],['SOL'])
-        self.assertFalse(any(b['token']=='ETH' for b in portfolio_candidates({'rows':rows}, r)))
         self.assertEqual(rows[1]['units'],15)
+        h.update(kind='HYBRID',verified=False,estimatedBTC=.01)
+        self.assertEqual(run()['btc_rows'][0]['units'],0)
 
     def test_remaining_profit(self):
-        run, rows, state, h = setup_case(eth=38., principal=.342)
+        run, rows, state, h = setup_case(eth=38., principal=.342, reserve=0.)
         r=run()
         q=r['sells'][0]['units']
         self.assertGreater(q,0)
-        self.assertAlmostEqual(r['btc_rows'][0]['units'], (38-q)*.1)
-        self.assertAlmostEqual(r['budget'],12+q)
+        self.assertAlmostEqual(r['btc_rows'][0]['units'], 38-q-.285*118)
+        self.assertAlmostEqual(r['budget'],q)
         self.assertLessEqual(r['buy_total'],r['budget'])
         self.assertFalse(any(x['token']=='BTC' for x in r['sells']))
 
@@ -62,16 +63,15 @@ class Unified(unittest.TestCase):
             self.assertIn('ETH',[x['token'] for x in r['conditional_buys']])
 
     def test_reservations(self):
-        run, rows, state, h = setup_case(reserved=1.,filled=2.)
-        self.assertAlmostEqual(run()['btc_rows'][0]['units'],1.5)
+        run, rows, state, h = setup_case(eth=36.,reserve=0.,reserved=.5,filled=10.)
+        self.assertAlmostEqual(run()['btc_rows'][0]['units'],.3)
         h['plan']['reserved']=2
         self.assertIsNone(run()['btc_total'])
         del h['plan']
         self.assertIsNone(run()['btc_rows'][0]['units'])
-        self.assertTrue(run()['btc_rows'][0]['conflict'])
-        run, rows, state, h = setup_case(reserved=2.,principal=.12)
-        h['plan']['pendingProfitUnits']=2
-        self.assertAlmostEqual(run()['btc_rows'][0]['units'],1.)
+        run, rows, state, h = setup_case(eth=36.,reserve=0.,reserved=.5,principal=.352)
+        h['plan']['pendingProfitUnits']=.5
+        self.assertAlmostEqual(run()['btc_rows'][0]['units'],.3)
         state['snapshot']['pending_buy_tokens']=['ETH']
         self.assertIsNone(run()['btc_total'])
 
@@ -86,7 +86,7 @@ class Unified(unittest.TestCase):
                 self.assertAlmostEqual(sum(x['post'] for x in r['final_weights']),1)
 
     def test_policy_and_cash(self):
-        run,rows,state,h=setup_case(reserve=0.)
+        run,rows,state,h=setup_case(eth=36.,reserve=0.)
         self.assertFalse(run()['conditional_buys'])
         self.assertTrue(run()['btc_total'])
         state['read_only_valuation']=True
@@ -98,11 +98,11 @@ class Unified(unittest.TestCase):
     def test_web_pwa(self):
         env=Environment(loader=FileSystemLoader(Path(__file__).parent/'templates'),autoescape=True)
         env.globals.update(url_for=lambda *a,**k:'/', request=type('Request',(),{'path':'/pwa/balancer'}))
-        payload=setup_case()[0]()
+        payload=setup_case(eth=36.,reserve=0.)[0]()
         for name in ('balancer.html','pwa/balancer.html'):
             html=env.get_template(name).render(payload=payload)
-            self.assertEqual(html.count('Compra suspendida'),1)
-            self.assertIn('0.04500000',html)
+            self.assertNotIn('Compra suspendida',html)
+            self.assertIn('0.01200000',html)
             self.assertIn('data-balancer-weights',html)
 
     def test_rotation_display_only(self):
@@ -110,7 +110,7 @@ class Unified(unittest.TestCase):
         env.globals.update(url_for=lambda *a,**k:'/', request=type('Request',(),{'path':'/pwa/balancer'}))
         for name in ('balancer.html','pwa/balancer.html'):
             template = env.get_template(name)
-            run, rows, state, entry = setup_case()
+            run, rows, state, entry = setup_case(eth=36.,reserve=0.)
             def section():
                 return template.render(payload=run()).split('id="rotation-title"')[1].split('</section>')[0]
             self.assertIn('Base verificada', section())
@@ -119,26 +119,26 @@ class Unified(unittest.TestCase):
             self.assertIn('Estimación', section())
             self.assertIn('ETH', section())
             self.assertNotIn('SOL', section())
-            for cost in (.15,.16):
+            for cost in (.36,.37):
                 entry['estimatedBTC']=cost
                 self.assertIn('No hay rotaciones propuestas', section())
                 self.assertNotIn('<table', section())
             entry['estimatedBTC']=.1
-            rows[1].update(exchange_units=0.,core_units=15.)
+            rows[1].update(exchange_units=0.,core_units=36.)
             self.assertNotIn('ETH', section())
             entry['snapshot']='old'
             self.assertIn('pendiente de conciliación', section())
             self.assertNotIn('<table', section())
 
     def test_estimate_is_an_alternative_only(self):
-        run, rows, state, h = setup_case()
+        run, rows, state, h = setup_case(eth=36.,reserve=0.)
         h.update(kind='HYBRID', verified=False, estimatedBTC=.1)
         del h['plan'], h['principalBTC']
         result = run()
         item = result['btc_rows'][0]
-        self.assertTrue(item['estimated'] and item['alternative'])
-        self.assertAlmostEqual(item['units'], 4.5)
-        self.assertAlmostEqual(item['gross'], .045)
+        self.assertTrue(item['estimated'])
+        self.assertAlmostEqual(item['units'], 1.2)
+        self.assertAlmostEqual(item['gross'], .012)
         self.assertIsNone(result['btc_total'])
         h['snapshot'] = 'previous'
         other = run()
@@ -147,32 +147,56 @@ class Unified(unittest.TestCase):
             self.assertEqual(result[k], other[k])
 
     def test_estimated_caps(self):
-        run, rows, state, h = setup_case(eth=38., reserved=1., filled=2.)
+        run,rows,state,h=setup_case(eth=38.,reserve=0.,reserved=.1,filled=7.5)
         h.update(kind='HYBRID', verified=False, estimatedBTC=.01)
-        result = run()
-        ordinary = result['sells'][0]['units']
-        self.assertGreater(ordinary, 0)
-        self.assertAlmostEqual(result['btc_rows'][0]['units'] + ordinary, 38*.3-3.)
+        result=run()
+        ordinary=result['sells'][0]['units']
+        self.assertGreater(ordinary,0)
+        self.assertAlmostEqual(result['btc_rows'][0]['units']+ordinary,38*.3-7.6)
         del h['plan']
-        self.assertAlmostEqual(run()['btc_rows'][0]['units'] + ordinary, 38*.3-1.)
+        self.assertAlmostEqual(run()['btc_rows'][0]['units']+ordinary,38-.285*118-.1)
         rows[1].update(exchange_units=2.,core_units=36.)
         self.assertEqual(run()['btc_rows'][0]['units'],0.)
 
     def test_estimate_zero_and_pending(self):
-        run, rows, state, h = setup_case(reserved=1.)
+        run, rows, state, h = setup_case(eth=36.,reserve=0.,reserved=.5)
         h.update(kind='HYBRID', verified=False, estimatedBTC=.16)
         del h['plan']
-        for cost in (.16,.15):
+        for cost in (.37,.36):
             h['estimatedBTC']=cost
             row = run()['btc_rows'][0]
             self.assertEqual((row['units'],row['gross']), (0.,0.))
-        h['estimatedBTC']=.13
-        self.assertAlmostEqual(run()['btc_rows'][0]['units'],1.)
+        h['estimatedBTC']=.35
+        self.assertAlmostEqual(run()['btc_rows'][0]['units'],.5)
         state['snapshot']['pending_buy_tokens']=['ETH']
-        self.assertIsNone(run()['btc_rows'][0]['gross'])
+        self.assertEqual(run()['btc_rows'][0]['gross'],0)
         state['snapshot'].clear()
         h['plan']={}
         self.assertIsNone(run()['btc_rows'][0]['units'])
+
+    def test_no_ceiling_and_global_guard(self):
+        run,rows,_,h=setup_case(eth=36.,reserve=0.)
+        result=run()
+        self.assertGreater(result['final_weights'][0]['post'],rows[0]['weight'])
+        self.assertGreater(rows[0]['weight'],.30)
+        self.assertAlmostEqual(result['drift_initial'],result['drift_scenario'])
+        self.assertAlmostEqual(result['btc_rows'][0]['units'],1.2)
+        self.assertEqual(setup_case(eth=34.,reserve=0.)[0]()['btc_rows'][0]['units'],0)
+        self.assertEqual(setup_case(eth=15.,reserve=0.)[0]()['btc_rows'][0]['units'],0)
+
+    def test_shared_guard(self):
+        run, rows, state, h=setup_case(eth=36.,reserve=0.)
+        for r,target in zip(rows,[.44,.31,.25]):
+            r.update(target=target,drift_band_pp=target*5,drift_pp=100*(r['weight']-target))
+        sol=dict(h,token='SOL',units=30.,plan=dict(h['plan'],start=30.))
+        state['parameters']['BTC_ACCUMULATION_BASE_SOL']=dict(module='BALANCER',status='APROBADO',value=json.dumps(sol))
+        for est in (False,True):
+            if est:
+                h.update(kind='HYBRID',verified=False,estimatedBTC=.1)
+            r=run()
+            self.assertLessEqual(r['drift_scenario'],r['drift_initial']+1e-12)
+            self.assertAlmostEqual(sum(x['units'] for x in r['btc_rows']),2.08)
+            self.assertAlmostEqual(sum(x['post'] for x in r['final_weights']),1.)
 
 if __name__=='__main__':
     unittest.main()

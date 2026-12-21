@@ -1,5 +1,9 @@
 <section class="balancer-distribution btc-rotation" aria-labelledby="rotation-title">
   <h3 id="rotation-title">Acumulación de BTC</h3>
+  <p>Primero se rebalancea en USDT. Un token con compra propuesta o pendiente queda fuera de la rotación. BTC puede superar su meta si cada token vendido conserva al menos el {{ '%g'|format(100 - payload.protected_band) }} % de su peso objetivo y la desviación global no supera la inicial.</p>
+  {% if payload.drift_initial is not none and payload.drift_usdt is not none and payload.drift_scenario is not none %}
+  <p>Desviación global · Inicial {{ '%.2f'|format(payload.drift_initial * 100) }} % · Tras USDT {{ '%.2f'|format(payload.drift_usdt * 100) }} % · Con rotaciones propuestas {{ '%.2f'|format(payload.drift_scenario * 100) }} %</p>
+  {% endif %}
   {% set proposals = payload.btc_rows | selectattr('units', 'number') | selectattr('units', 'gt', 0) | selectattr('gross', 'number') | selectattr('gross', 'gt', 0) | list %}
   {% if not payload.btc_ready %}
   <p role="status">Evaluación N/D. Revisar conciliación y política de acumulación en el MASTER.</p>
@@ -8,7 +12,7 @@
   {% elif not proposals %}
   <p role="status">No hay rotaciones propuestas hacia BTC en este momento.</p>
   {% else %}
-  <p>Las propuestas estimadas requieren aprobación. Solo las rotaciones verificadas suspenden compras del mismo token en USDT. El peso de BTC no limita la rotación.</p>
+  <p>Las propuestas estimadas requieren aprobación. La distribución posterior solo incluye las rotaciones con base verificada.</p>
   <div class="balancer-card">
     <table data-sort-disabled="true" aria-label="Rotaciones propuestas por token">
       <thead><tr><th scope="col">Token</th><th scope="col">Evaluación</th><th scope="col" class="balancer-num">Unidades</th><th scope="col" class="balancer-num">BTC brutos</th></tr></thead>
@@ -17,7 +21,6 @@
         <tr class="balancer-token">
           <th scope="row">{{ row.token }}</th>
           <td>{% if row.gain is not none %}<strong class="btc-kind">{{ 'Estimación' if row.estimated else 'Base verificada' }}</strong><br>{% endif %}{{ row.label }}
-          {% if row.alternative %}<br><strong>Alternativa a la compra en USDT</strong>{% endif %}{% if row.conflict %}<br><strong>Compra suspendida</strong>{% endif %}
           {% if row.gain is not none %}<br><small data-private="money">{{ '{:+.8f}'.format(row.gain) }} BTC</small>{% endif %}</td>
           <td class="balancer-num" data-label="Unidades" data-private="units">{{ '{:,.8f}'.format(row.units).rstrip('0').rstrip('.') if row.units is not none else 'N/D' }}</td>
           <td class="balancer-num" data-label="BTC brutos" data-private="money">{{ '{:.8f}'.format(row.gross) if row.gross is not none else 'N/D' }}</td>

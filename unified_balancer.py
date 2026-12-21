@@ -1,4 +1,4 @@
-"""KairosCripto 4.9.1. One read-only plan per published snapshot and MCP observation."""
+"""KairosCripto 4.10.0. One read-only plan per published snapshot and MCP observation."""
 import json
 import math
 from orders_inbox import (allocate_infra_buys, overweight_sell_plan,
@@ -90,13 +90,39 @@ def consolidate(rows, reserve, band, state):
         r['weight'] = r['value'] / subtotal if subtotal else 0.
         r['drift_pp'] = (r['weight'] - r['target']) * 100
     blocked = set(sold) | {r['token'] for r in rows if r['reserved_sell_units'] > 0}
+    # Finish both ordinary previews first. Neither may buy a rotation source.
+    budget = reserve + sale_total
+    current_buys = allocate_infra_buys(rows, reserve, band, excluded=blocked)
+    buys = allocate_infra_buys(after, budget, band, excluded=blocked)
+    for b in buys:
+        b['units'] = b['value'] / prices[b['token']]
+    purchased = {b['token']: b['value'] for b in buys}
+    buy_tokens = pending_buy | {b['token'] for b in buys + current_buys if b['value'] > 0}
+    spent = sum(purchased.values())
+    final = subtotal + spent
+    initial = {r['token']: r['value'] for r in rows}
+    targets = {r['token']: r['target'] for r in rows}
+    ordinary_values = {r['token']: r['value'] + purchased.get(r['token'], 0.) for r in after}
+
+    def deviation(values):
+        total = math.fsum(values.values())
+        if total <= 0:
+            return None
+        return .5 * math.fsum(abs(v / total - targets[t]) for t, v in values.items())
+
+    before = deviation(initial)
+    post_usdt = deviation(ordinary_values)
+    trial = ordinary_values.copy()
+    verified = ordinary_values.copy()
     rotations, moved = [], {}
-    for r in after:
+    # Verified proposals consume the common allowance before indicative ones.
+    # Ties preserve the existing portfolio order.
+    for r in sorted(after, key=lambda x: not (entries[x['token']] or {}).get('verified')):
         t = r['token']
         if t == 'BTC':
             continue
         h, plan = entries[t], plans[t]
-        info = dict(token=t, label='Base N/D', units=None, gross=None, gain=None, conflict=False, estimated=False, alternative=False)
+        info = dict(token=t, label='Base N/D', units=None, gross=None, gain=None, estimated=False)
         rotations.append(info)
         if not h:
             continue
@@ -104,7 +130,6 @@ def consolidate(rows, reserve, band, state):
         units = r['units']
         ordinary = sold.get(t, 0.)
         base = h['principalBTC'] if h['verified'] else h['estimatedBTC']
-        # Pro-rata releases principal for ordinary disposals only.
         gain = (units - ordinary) * (rate - base / units)
         if math.isclose(units * rate, base, rel_tol=1e-12):
             gain = 0.
@@ -114,6 +139,15 @@ def consolidate(rows, reserve, band, state):
         if gain <= 0:
             info.update(label='Sin excedente', units=0., gross=0.)
             continue
+        if t in buy_tokens:
+            info.update(label='Prioridad USDT', units=0., gross=0.)
+            continue
+        floor = r['target'] * (1 - band / 100)
+        floor_room = ordinary_values[t] - floor * final - r['reserved_sell_units'] * r['price']
+        if (not final or initial[t] < floor * math.fsum(initial.values()) or floor_room <= 0
+                or post_usdt > before + 1e-12):
+            info.update(label='Distribución protegida', units=0., gross=0.)
+            continue
         if estimated:
             # Informational only. Use the published free allowance for a new
             # scenario, never assume pending sales released any principal.
@@ -122,46 +156,36 @@ def consolidate(rows, reserve, band, state):
         else:
             cap = limits[t]
         info['label'] = 'Verificar plan'
-        if t in pending_buy:
-            info['label'] = 'Compra pendiente'
-        elif plan is not None or (estimated and 'plan' not in h):
+        if plan is not None or (estimated and 'plan' not in h):
             if plan is None:
                 excess = max(0., gain / rate - r['reserved_sell_units'])
             else:
                 held = plan['pendingProfitUnits']
                 remaining = max(0., units - ordinary - (plan['pending'] - held))
                 excess = max(0., remaining * (1 - base / (units * rate)) - held)
-            qty = min(max(0., cap - ordinary), excess)
-            if qty < 1e-12 * units:
+            qty = min(max(0., cap - ordinary), excess, floor_room / r['price'])
+            # A transfer costs at most the source overweight plus the BTC
+            # deficit before it starts using the remaining deviation margin.
+            slack = max(0., before - deviation(trial)) * final
+            source_over = max(0., trial[t] - targets[t] * final)
+            btc_gap = max(0., targets['BTC'] * final - trial['BTC'])
+            qty = min(qty, (source_over + btc_gap + slack) / r['price'])
+            amount = qty * r['price']
+            candidate = {**trial, t: trial[t] - amount, 'BTC': trial['BTC'] + amount}
+            if qty < 1e-12 * units or deviation(candidate) > before + 1e-12:
                 qty = 0.
+            else:
+                trial = candidate
+                if not estimated:
+                    verified = trial.copy()
+                    moved[t] = amount
             info.update(units=qty, gross=qty * rate,
                         label='Rotación propuesta' if qty else 'Sin cupo adicional')
-            if qty and not estimated:
-                moved[t] = qty * r['price']
-        if estimated:
-            continue
-        if info['units'] is None or info['units'] > 0 or r['reserved_sell_units']:
-            blocked.add(t)
-            info['conflict'] = r['drift_pp'] < -r['drift_band_pp'] - 1e-8
-    budget = reserve + sale_total
-    # BTC already received in the scenario counts toward its ordinary deficit.
-    incoming = sum(moved.values())
-    projected = [{**r, 'value': r['value'] - moved.get(r['token'], 0.)
-                  + (incoming if r['token'] == 'BTC' else 0.)} for r in after]
-    buys = allocate_infra_buys(projected, budget, band, excluded=blocked)
-    for b in buys:
-        b['units'] = b['value'] / prices[b['token']]
-    purchased = {b['token']: b['value'] for b in buys}
-    for item in rotations:
-        if item['estimated'] and item['units'] and purchased.get(item['token'], 0.) > 0:
-            item['alternative'] = True
-    spent = sum(purchased.values())
-    final = subtotal + spent
-    weights = [dict(token=r['token'], current=before['weight'], target=r['target'],
-                    post=(r['value'] + purchased.get(r['token'], 0.)) / final if final else None)
-               for before, r in zip(rows, projected)]
+    weights = [dict(token=r['token'], current=r['weight'], target=r['target'],
+                    post=verified[r['token']] / final if final else None) for r in rows]
     return dict(sells=sales, sale_total=sale_total, budget=budget, reserve=reserve,
                 conditional_buys=buys, buy_total=spent, remaining_budget=max(0., budget-spent),
-                buys=allocate_infra_buys(rows, reserve, band, excluded=blocked),
-                btc_rows=rotations, btc_ready=ready, btc_total=incoming / btc if moved else None,
-                final_weights=weights)
+                buys=current_buys, btc_rows=rotations, btc_ready=ready,
+                btc_total=sum(moved.values()) / btc if moved else None,
+                drift_initial=before, drift_usdt=post_usdt, drift_scenario=deviation(trial),
+                protected_band=band, final_weights=weights)
