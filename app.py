@@ -38,7 +38,7 @@ from kairos_sheets_features import (
 )
 
 BASE = Path(__file__).parent
-APP_VERSION = '4.11.2'  # product release; distinct from Sheets schema_version=5.0.0
+APP_VERSION = '4.12.0'  # product release; distinct from Sheets schema_version=5.0.0
 app = Flask(__name__)
 # A dedicated administrator login is required; NEVER fall back to the Basic web password.
 app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE='Strict',
@@ -2803,6 +2803,7 @@ def _deployed_asset_status():
     critical['history_control_v3034']=('templates/settings.html', ('id="history-refresh"','id="history-observed"'))
     critical['portfolio7_partial_gate']=('partial_portfolio.py',('VISTA_PARCIAL_WEB_PWA_AUTORIZADA','read_only_valuation','BORRADOR'))
     critical['portfolio7_partial_ui']=('templates/partial_portfolio.html',('data-partial-portfolio','NO CERTIFICADO','data-partial-balancer','grid-template-columns:minmax(0,1fr)','td[data-label]::before'))
+    critical['portfolio7_executive_ui']=('templates/partial_portfolio.html',('data-executive-summary','data-allocation-chart','data-custody-chart','data-weight-chart'))
     files = {}
     for key, (filename, markers) in critical.items():
         try:
