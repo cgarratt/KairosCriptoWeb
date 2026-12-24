@@ -2,14 +2,35 @@
 {% block title %}Kairos · {{ 'Balancer' if balance else 'Portafolio' }} · Parcial{% endblock %}
 {% block head %}
 <style>
-.partial-page{max-width:1100px;margin:auto;display:grid;gap:14px}
+.partial-page{width:100%;max-width:1100px;min-width:0;margin:auto;display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
+.partial-page>*{min-width:0;max-width:100%}
 .partial-page .partial-warning{border:1px solid var(--amber);padding:14px;border-radius:12px;color:var(--text);background:var(--panel)}
-.partial-page .partial-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
-.partial-page .partial-scroll{overflow-x:auto}
+.partial-page .partial-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:12px}
+.partial-page .partial-grid>*{min-width:0;overflow-wrap:anywhere}
+.partial-page .partial-scroll{width:100%;min-width:0;max-width:100%;overflow-x:auto;overscroll-behavior-inline:contain}
 .partial-page table{width:100%;font-variant-numeric:tabular-nums}
 .partial-page td,.partial-page th{white-space:nowrap}
-.partial-page .partial-metric{font-weight:750;font-size:1.3rem;display:block;margin-top:6px}
-.partial-page .partial-note{color:var(--muted);line-height:1.5}
+.partial-page .partial-metric{font-weight:750;font-size:1.3rem;display:block;margin-top:6px;overflow-wrap:anywhere}
+.partial-page .partial-note{color:var(--muted);line-height:1.5;overflow-wrap:anywhere}
+.partial-page details{overflow-wrap:anywhere}
+.partial-page .partial-refresh{display:inline-flex;align-items:center;min-height:44px;white-space:normal}
+@media(max-width:820px){
+  .partial-page{gap:12px;font-size:1rem}
+  .partial-page .panel,.partial-page .partial-warning{padding:14px;border-radius:14px}
+  .partial-page .partial-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 12px}
+  .partial-page .partial-grid>div{font-size:.875rem;color:var(--muted)}
+  .partial-page .partial-metric{font-size:1.18rem;color:var(--text);line-height:1.25}
+  .partial-page .partial-scroll{overflow-x:visible}
+  .partial-page table,.partial-page tbody{display:block;width:100%;min-width:0;max-width:100%}
+  .partial-page thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  .partial-page tbody tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 12px;padding:12px 0;border-bottom:1px solid var(--line)}
+  .partial-page tbody tr:last-child{border-bottom:0;padding-bottom:0}
+  .partial-page tbody tr>:is(th,td){display:block;min-width:0;max-width:100%;padding:0;border:0;white-space:normal;overflow-wrap:anywhere;text-align:left;font-size:.9375rem;line-height:1.35}
+  .partial-page tbody th[scope="row"]{grid-column:1/-1;order:-1;color:var(--text);font-size:1rem;font-weight:750;text-transform:none;letter-spacing:normal}
+  .partial-page tbody td[data-label]::before{content:attr(data-label);display:block;color:var(--muted);font-size:.8125rem;font-weight:500;margin-bottom:3px}
+  .partial-page tbody td[colspan]{grid-column:1/-1}
+}
+@media(max-width:340px){.partial-page .partial-grid{grid-template-columns:minmax(0,1fr)}}
 </style>
 {% endblock %}
 {% macro n(v, digits=8) %}{% if v is number %}{{ ('%.*f'|format(digits,v)).rstrip('0').rstrip('.') if digits>2 else ('%.2f'|format(v)) }}{% else %}N/D{% endif %}{% endmacro %}
@@ -30,19 +51,19 @@
       <div>Activos vigentes <strong class="partial-metric">{{ rows|length }} · T1 60% / T2 40%</strong></div>
     </div>
     <p class="partial-note">{% if observed %}Binance Spot MCP · observación {{ observed }} UTC. Valoración de las unidades declaradas, no NAV certificado.{% else %}Binance Spot MCP: N/D. Sin precios anteriores como sustitución; se muestran unidades y costos declarados.{% endif %}</p>
-    <a href="{{ request.path }}" class="btn">Actualizar consulta</a>
+    <a href="{{ request.path }}" class="btn partial-refresh">Actualizar consulta</a>
   </section>
   <section class="panel">
     <h3>Inventario y ponderación</h3>
     <div class="partial-scroll"><table>
       <thead><tr><th>Token</th><th>Tier</th><th>Unidades</th><th>Spot USDT</th><th>Valor USDT</th><th>Peso</th><th>Meta</th><th>Estado</th><th>Corte declarado</th></tr></thead>
-      <tbody>{% for r in rows %}<tr><th scope="row">{{ r.token }}</th><td>{{ r.tier }}</td><td data-private="units">{{ n(r.units) }}</td><td data-public-price>{{ n(r.price) }}</td><td data-private="money">{{ n(r.value,2) }}</td><td>{{ n(r.weight*100,2)~'%' if r.weight is defined else 'N/D' }}</td><td>{{ n(r.target*100,2) }}%</td><td>{{ r.status|default('N/D') }}</td><td>{{ r.as_of }}</td></tr>{% endfor %}</tbody>
+      <tbody>{% for r in rows %}<tr><th scope="row">{{ r.token }}</th><td data-label="Tier">{{ r.tier }}</td><td data-label="Unidades" data-private="units">{{ n(r.units) }}</td><td data-label="Spot USDT" data-public-price>{{ n(r.price) }}</td><td data-label="Valor USDT" data-private="money">{{ n(r.value,2) }}</td><td data-label="Peso">{{ n(r.weight*100,2)~'%' if r.weight is defined else 'N/D' }}</td><td data-label="Meta">{{ n(r.target*100,2) }}%</td><td data-label="Estado">{{ r.status|default('N/D') }}</td><td data-label="Corte declarado">{{ r.as_of }}</td></tr>{% endfor %}</tbody>
     </table></div>
   </section>
   <section class="panel">
     <h3>Custodia física y objetivos</h3>
     <div class="partial-scroll"><table><thead><tr><th>Token</th><th>HODL</th><th>Core</th><th>Exchange</th><th>Meta H/C/E</th></tr></thead><tbody>
-      {% for r in rows %}<tr><th scope="row">{{ r.token }}</th><td data-private="units">{{ n(r.hodl_units) }}</td><td data-private="units">{{ n(r.core_units) }}</td><td data-private="units">{{ n(r.exchange_units) }}{% if r.token=='HYPE' %} (Hyperliquid transitorio){% else %} (Binance){% endif %}</td><td>{{ '100/0/0' if r.token=='BTC' else '40/30/30' if r.tier=='T1' else '0/70/30' }}%</td></tr>{% endfor %}
+      {% for r in rows %}<tr><th scope="row">{{ r.token }}</th><td data-label="HODL" data-private="units">{{ n(r.hodl_units) }}</td><td data-label="Core" data-private="units">{{ n(r.core_units) }}</td><td data-label="Exchange" data-private="units">{{ n(r.exchange_units) }}{% if r.token=='HYPE' %} (Hyperliquid transitorio){% else %} (Binance){% endif %}</td><td data-label="Meta H/C/E">{{ '100/0/0' if r.token=='BTC' else '40/30/30' if r.tier=='T1' else '0/70/30' }}%</td></tr>{% endfor %}
     </tbody></table></div>
     <p class="partial-note">BTC NEVER SELL. HODL y Core protegidos. HYPE permanece transitorio, no elegible para venta o rotación hasta certificar su venue Binance.</p>
   </section>
@@ -52,19 +73,19 @@
     <p class="partial-note">Prioridad USDT; sin EMA200D. Tope de venta 30% y Exchange libre. Caja inicial cero. Ventas y compras hipotéticas brutas antes de comisiones; no generan fondos reales. No combinar con los movimientos de custodia.</p>
     {% if plan is not none %}
     <div class="partial-scroll"><table><thead><tr><th>Lado</th><th>Token</th><th>Unidades hipotéticas</th><th>USDT brutos</th></tr></thead><tbody>
-      {% for r in plan.sells %}<tr><td>Venta simulada</td><th scope="row">{{ r.token }}</th><td data-private="units">{{ n(r.units) }}</td><td data-private="money">{{ n(r.value,2) }}</td></tr>{% endfor %}
-      {% for r in plan.conditional_buys %}<tr><td>Compra condicionada</td><th scope="row">{{ r.token }}</th><td data-private="units">{{ n(r.units) }}</td><td data-private="money">{{ n(r.value,2) }}</td></tr>{% endfor %}
+      {% for r in plan.sells %}<tr><td data-label="Lado">Venta simulada</td><th scope="row">{{ r.token }}</th><td data-label="Unidades hipotéticas" data-private="units">{{ n(r.units) }}</td><td data-label="USDT brutos" data-private="money">{{ n(r.value,2) }}</td></tr>{% endfor %}
+      {% for r in plan.conditional_buys %}<tr><td data-label="Lado">Compra condicionada</td><th scope="row">{{ r.token }}</th><td data-label="Unidades hipotéticas" data-private="units">{{ n(r.units) }}</td><td data-label="USDT brutos" data-private="money">{{ n(r.value,2) }}</td></tr>{% endfor %}
       {% if not plan.sells and not plan.conditional_buys %}<tr><td colspan="4">Sin movimientos elegibles en esta simulación.</td></tr>{% endif %}
     </tbody></table></div>
     <p>Venta bruta hipotética: <span data-private="money">{{ n(plan.sale_total,2) }} USDT</span> · Compra condicionada: <span data-private="money">{{ n(plan.buy_total,2) }} USDT</span> · Remanente: <span data-private="money">{{ n(plan.remaining_budget,2) }} USDT</span></p>
-    <div class="partial-scroll"><table><thead><tr><th>Token</th><th>Peso actual</th><th>Objetivo</th><th>Peso simulado</th></tr></thead><tbody>{% for r in plan.final_weights %}<tr><th scope="row">{{ r.token }}</th><td>{{ n(r.current*100,2) }}%</td><td>{{ n(r.target*100,2) }}%</td><td>{{ n(r.post*100,2) }}%</td></tr>{% endfor %}</tbody></table></div>
+    <div class="partial-scroll"><table><thead><tr><th>Token</th><th>Peso actual</th><th>Objetivo</th><th>Peso simulado</th></tr></thead><tbody>{% for r in plan.final_weights %}<tr><th scope="row">{{ r.token }}</th><td data-label="Peso actual">{{ n(r.current*100,2) }}%</td><td data-label="Objetivo">{{ n(r.target*100,2) }}%</td><td data-label="Peso simulado">{{ n(r.post*100,2) }}%</td></tr>{% endfor %}</tbody></table></div>
     {% else %}<p>N/D: sin valoración completa o simulación validable.</p>{% endif %}
     <p>Acumulación BTC: N/D hasta reconstrucción y validación de las bases. Sin techo de peso BTC cuando corresponda.</p>
   </section>
   <section class="panel">
     <h3>Simulación de custodia</h3>
     {% if custody %}<div class="partial-scroll"><table><thead><tr><th>Token</th><th>Origen</th><th>Destino</th><th>Unidades</th></tr></thead><tbody>
-    {% for m in custody.transfers %}<tr><th scope="row">{{ m.token }}</th><td>{{ m.source }}</td><td>{{ m.destination }}</td><td data-private="units">{{ m.units }}</td></tr>{% else %}<tr><td colspan="4">Sin movimientos permitidos por la política y tolerancia actuales.</td></tr>{% endfor %}
+    {% for m in custody.transfers %}<tr><th scope="row">{{ m.token }}</th><td data-label="Origen">{{ m.source }}</td><td data-label="Destino">{{ m.destination }}</td><td data-label="Unidades" data-private="units">{{ m.units }}</td></tr>{% else %}<tr><td colspan="4">Sin movimientos permitidos por la política y tolerancia actuales.</td></tr>{% endfor %}
     </tbody></table></div><p class="partial-note">Comparación separada con inventario declarado; no ejecutar. Se respeta la tolerancia vigente del motor de custodia y no se extrae HODL/Core.</p>{% else %}<p>N/D: comparación no verificable.</p>{% endif %}
     <p>HYPE: migración Hyperliquid → Binance pendiente de confirmación; no se considera caja ni inventario Binance libre.</p>
   </section>
