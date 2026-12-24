@@ -28,13 +28,13 @@ def unique(rows):
             out[r[0]]=r
     return out
 
-def prepare_preview(raw, ranges):
+def prepare_preview(raw, ranges, *, certified=False):
     # No change to the canonical parser, publication flag, or snapshot cache.
     def rows(key):
         return raw[ranges[key]][1:]
     control={k:r[1] for k,r in unique(rows('control')).items() if len(r)>1}
     comment=str(control.get('comentario',''))
-    require(control.get('estado_publicacion')=='BORRADOR' and control.get('schema_version')=='5.0.0'
+    require(control.get('estado_publicacion')==('PUBLICADO' if certified else 'BORRADOR') and control.get('schema_version')=='5.0.0'
             and CASE in comment and MARKER in comment,'autorización o expediente')
     require(str(control.get('ordenes_activas_declaradas'))=='0' and
             str(control.get('fills_pendientes_registro_declarados'))=='0','compromisos no declarados en cero')
@@ -42,8 +42,8 @@ def prepare_preview(raw, ranges):
     validation={k:r[1] for k,r in unique(rows('validation')).items() if len(r)>1}
     for key in ('7 tokens activos y 5 retirados','Targets cripto suman 100%','Custodia suma unidades','Reserva QF sin duplicar'):
         require(validation.get(key)=='OK',key)
-    require(validation.get('Estado publicación')=='BORRADOR','estado inconsistente')
-    require(validation.get('Total USDT conciliado')=='OK_SALDO_DECLARADO_DIFERENCIA_PENDIENTE','caja no confirmada')
+    require(validation.get('Estado publicación')==('PUBLICADO' if certified else 'BORRADOR'),'estado inconsistente')
+    require(validation.get('Total USDT conciliado')==('OK_CON_SALVEDADES' if certified else 'OK_SALDO_DECLARADO_DIFERENCIA_PENDIENTE'),'caja no confirmada')
     params={}
     for r in rows('parameters'):
         if len(r)>5 and r[1]:

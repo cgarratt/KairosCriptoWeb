@@ -13,7 +13,7 @@
 {% set glyphs={'BTC':'₿','ETH':'Ξ','SOL':'≋','LINK':'⬡','HYPE':'H','HBAR':'ℏ','SUI':'◈','ONDO':'◎','PUMP':'↗','PLUME':'✦','PEPE':'🐸','VIRTUAL':'V','USDT':'₮'} %}
 <main class="order-history{% if request.endpoint == 'pwa_order_history_page' %} pwa-content{% endif %}">
   <section class="panel" aria-labelledby="history-title">
-    <h2 id="history-title">Historial</h2>
+    <h2 id="history-title">Historial</h2>{% if qualified_history %}<p class="sub">PUBLICADO con salvedades · cantidades individuales no acreditadas se muestran N/D.</p>{% endif %}
     <p class="sub">Fechas en hora de Lima. El importe es bruto para las órdenes ejecutadas y comprometido para las confirmadas.</p>
     <form class="history-filters" method="get" action="{{ request.path }}">
       <div class="history-field">
@@ -59,9 +59,9 @@
               <td>{{ 'Compra' if row.side == 'BUY' else 'Venta' if row.side == 'SELL' else '—' }}</td>
               <td>
                 <span class="badge {{ 'ok' if row.status == 'EJECUTADA' else '' }}">{{ 'Ejecutada' if row.status == 'EJECUTADA' else 'Confirmada' }}</span>
-                {% if row.status == 'EJECUTADA' %}<small>{{ 'Conciliada' if row.reconciled else 'Conciliación pendiente' }}</small>{% endif %}
+                {% if row.status == 'EJECUTADA' %}<small>{{ 'Evidencia agregada aceptada' if row.qualified_receipt else 'Conciliada' if row.reconciled else 'Conciliación pendiente' }}</small>{% endif %}
               </td>
-              <td data-private="units">{{ row.quantity if row.quantity is number else '—' }}</td>
+              <td data-private="units">{{ row.quantity if row.quantity is number else 'N/D' }}</td>
               <td>
                 {% if row.price is not none and row.currency %}
                 {% set formatted_price = '{:,.12f}'.format(row.price).rstrip('0').rstrip('.') %}

@@ -11,6 +11,7 @@ import threading
 import time
 from datetime import datetime, timezone
 from urllib.parse import quote
+from qualified_accounting import approved as approved_qualification, MARKER as QUALIFIED_MARKER, SCOPE as QUALIFIED_SCOPE, CASH as QUALIFIED_CASH
 
 HOMOLOGATION_RANGE = "'13_CONTROL_HOMOLOGACION'!A4:D20"
 HOMOLOGATION_HISTORY_RANGE = "'25_HOMOLOGACION_HISTORIAL'!A1:O2000"
@@ -24,7 +25,7 @@ SHEETS = {
     'orders': "'05_ORDENES'!A4:P250",
     'fills': "'06_FILLS'!A4:P250",
     'pivots': "'07_PIVOTES'!A4:AA16",
-    'integral': "'08_INTEGRAL'!A4:F15",
+    'integral': "'08_INTEGRAL'!A4:F42",
     'bsi': "'09_BSI'!A4:S16",
     'validation': "'11_VALIDACIONES'!A4:D25",
     'parameters': "'12_PARAMETROS_KAIROS'!A4:J",
@@ -97,9 +98,10 @@ def homologation_certificate(state, snapshot_id, published_utc, certified_utc):
         raise SheetDataError('homologation: invalid token universe/targets')
     if _required_custody_tiers(state['tiers'], state['targets'], snap['holdings_total']).difference(state['custody_policy']):
         raise SheetDataError('homologation: incomplete custody policy')
+    qualified=bool(state.get('accounting_qualification'))
     if any(k not in state['validation'] or state['validation'][k]!='OK'
            for k in (state.get('universe_control','12 tokens Kairos presentes'),'Targets cripto suman 100%',
-                     'Custodia suma unidades','Total USDT conciliado','Reserva QF sin duplicar')):
+                     'Custodia suma unidades','Reserva QF sin duplicar')) or state['validation'].get('Total USDT conciliado') != (QUALIFIED_CASH if qualified else 'OK'):
         raise SheetDataError('homologation: pending critical validations')
     cash=float(snap['physical_total_USDT'])
     qf=float(snap['trading_real_fixed_USDT'])
@@ -107,8 +109,8 @@ def homologation_certificate(state, snapshot_id, published_utc, certified_utc):
     if qf<0 or operating<0 or abs(cash-qf-operating)>.05:
         raise SheetDataError('homologation: QF cash not reconciled')
     return [snapshot_id,str(state['control']['fecha_corte']),published_utc,certified_utc,
-            '5.0.0','PASS','PASS','PASS','PASS',round(cash,8),round(qf,8),round(operating,8),
-            'PENDIENTE_CERTIFICACION','BSI_SELL_BLOQUEADO','BASE_CONTABLE_VALIDADA']
+            '5.0.0','PASS','PASS','PASS','PASS_CON_SALVEDADES' if qualified else 'PASS',round(cash,8),round(qf,8),round(operating,8),
+            'PENDIENTE_CERTIFICACION','BSI_SELL_BLOQUEADO',QUALIFIED_SCOPE if qualified else 'BASE_CONTABLE_VALIDADA']
 
 
 def _review_history(control, rows, cash, qf):
@@ -124,7 +126,8 @@ def _review_history(control, rows, cash, qf):
     if str(_cell(newest,1,'')) != str(control['fecha_corte']) or str(_cell(newest,2,'')) != str(control['publicado_utc']):
         issues.append({'code':'PUBLICATION_IDENTITY_MISMATCH','control':'25_HOMOLOGACION_HISTORIAL',
                        'detail':'Corte o momento de publicación diferente.'})
-    if str(_cell(newest,4,''))!='5.0.0' or any(str(_cell(newest,i,''))!='PASS' for i in (5,6,7,8)):
+    qualified = QUALIFIED_MARKER in str(control.get('comentario',''))
+    if str(_cell(newest,4,''))!='5.0.0' or any(str(_cell(newest,i,''))!='PASS' for i in (5,6,7)) or str(_cell(newest,8,''))!=('PASS_CON_SALVEDADES' if qualified else 'PASS'):
         issues.append({'code':'HOMOLOGATION_VALIDATION_INCOMPLETE','control':'25_HOMOLOGACION_HISTORIAL',
                        'detail':'No están aprobados todos los controles contables obligatorios.'})
     try:
@@ -134,13 +137,13 @@ def _review_history(control, rows, cash, qf):
     except (ValueError,TypeError):
         issues.append({'code':'LIQUIDITY_REFERENCE_STALE','control':'25_HOMOLOGACION_HISTORIAL',
                        'detail':'Evidencia de USDT/QF no coincide con publicación.'})
-    if str(_cell(newest,14,''))!='BASE_CONTABLE_VALIDADA':
+    if str(_cell(newest,14,''))!=(QUALIFIED_SCOPE if qualified else 'BASE_CONTABLE_VALIDADA'):
         issues.append({'code':'HOMOLOGATION_SCOPE_UNVERIFIED','control':'25_HOMOLOGACION_HISTORIAL',
                        'detail':'Alcance de la certificación no válido.'})
     return {'status':'CURRENT' if not issues else 'STALE',
             'checked_against_snapshot':control['snapshot_id'],'issues':issues,
             'read_only':True,'source':'25_HOMOLOGACION_HISTORIAL',
-            'certified_utc':_cell(newest,3),'certification_scope':'BASE_CONTABLE',
+            'certified_utc':_cell(newest,3),'certification_scope':'BASE_CONTABLE_CON_SALVEDADES' if qualified else 'BASE_CONTABLE',
             'pending_controls':['PIVOTES_CERTIFICACION', 'BSI_SELL_BASELINE_HWM', 'LIBRO_EXCHANGE_REMOTO'],
             'history_count':len(records)}
 
@@ -199,6 +202,12 @@ def parse_master(raw, *, valuation_only=False):
             raise ValueError('future publication')
     except (ValueError, TypeError) as exc:
         raise SheetDataError('01_CONTROL: invalid published_utc') from exc
+    try:
+        qualification=approved_qualification(blocks,ctrl)
+    except (ValueError,KeyError,TypeError) as exc:
+        raise SheetDataError('qualified accounting: evidence invalid') from exc
+    qualified_keys=qualification['receipt_keys'] if qualification else set()
+    qualified_receipts=set()
     params={}
     for row in blocks['parameters'][1:]:
         if not row or not _cell(row,1):continue
@@ -371,7 +380,7 @@ def parse_master(raw, *, valuation_only=False):
                         raise SheetDataError(f'orders: invalid cancelled order at row {rownum}')
                     key=(venue,order_id or f'CANCELLED|{token}|{price}|{budget}|{rownum}')
                 else:
-                    if not (order_id and (reconciled in ('CONCILIADO','VERIFICADO') or linked_reconciled)):
+                    if not (order_id and (reconciled in ('CONCILIADO','VERIFICADO') or linked_reconciled or (venue,order_id) in qualified_keys)):
                         raise SheetDataError(f'orders: closed entry not reconciled at row {rownum}')
                     key=(venue,order_id)
                 if key in _order_keys:raise SheetDataError(f'orders: duplicate key at row {rownum}')
@@ -398,6 +407,16 @@ def parse_master(raw, *, valuation_only=False):
                              and order['side']==side and order['token']==token
                              and order['linked_reconciled'] and order['evidence']
                              and str(_cell(r,14,'') or '').strip())
+                if (venue,order_id) in qualified_keys:
+                    # This group is already checked across the private registry and
+                    # all three ledgers. It is accounting evidence, NOT a verified fill.
+                    qkey=('AGG',venue,order_id)
+                    if not aggregate or not order or qkey in _fill_keys:
+                        raise SheetDataError('fills: invalid accepted aggregate evidence')
+                    _fill_keys.add(qkey)
+                    _fill_forms_by_order[(venue,order_id)]={'aggregate'}
+                    qualified_receipts.add((venue,order_id))
+                    continue
                 unlinked_history = bool(valuation_only and aggregate and order is None
                                         and str(_cell(r,14,'') or '').strip())
                 if not (venue and order_id and token in SYMBOLS.union({'PUMP'}) and side in ('BUY','SELL')
@@ -452,6 +471,8 @@ def parse_master(raw, *, valuation_only=False):
     # Confirmed manual orders are tracked separately in 26_ORDENES_GESTION.
     # Never credit a stated execution to physical custody or balances until
     # 05_ORDENES/06_FILLS and the next published snapshot are reconciled.
+    if qualified_receipts!=qualified_keys:
+        raise SheetDataError('fills: accepted group evidence incomplete')
     reservations={};reserved_buy_usdt=0.;workflow_pending=[];foreign_quote_pending=False
     reserved_buy_by_venue={};pending_foreign_quotes=[]
     pending_buy_tokens=set()
@@ -475,7 +496,8 @@ def parse_master(raw, *, valuation_only=False):
         for entry in active:
             if entry['estado'] not in ('CONFIRMADA','PARCIAL','EJECUTADA'):continue
             if (entry['kairos_order_id'] in verified_foreign_events
-                    or (entry['venue'],str(entry['exchange_order_id'])) in verified_fill_orders):
+                    or (entry['venue'],str(entry['exchange_order_id'])) in verified_fill_orders
+                    or (entry['venue'],str(entry['exchange_order_id'])) in qualified_receipts):
                 continue  # only actual filled evidence in canonical 05 AND 06 releases funds
             token=str(entry['token']);side=str(entry['lado'])
             qty=_number(entry['unidades_previstas'],'workflow qty')
@@ -595,7 +617,10 @@ def parse_master(raw, *, valuation_only=False):
     if not universe_ok:
         raise SheetDataError('11_VALIDACIONES: active universe not OK')
     cash_validation = validation.get('Total USDT conciliado')
-    if cash_validation != 'OK' and not (valuation_only and cash_validation == 'PENDIENTE_COMISION_BTC'):
+    cash_ok = cash_validation == 'OK' or (qualification is not None and cash_validation == QUALIFIED_CASH)
+    if qualification and (len(active_tokens)!=7 or cash_validation!=QUALIFIED_CASH):
+        raise SheetDataError('qualified accounting: scope or cash status mismatch')
+    if not cash_ok and not (valuation_only and cash_validation == 'PENDIENTE_COMISION_BTC'):
         raise SheetDataError('11_VALIDACIONES: Total USDT conciliado not OK')
     for key in ('Targets cripto suman 100%','Custodia suma unidades','Reserva QF sin duplicar'):
         if validation.get(key)!='OK':raise SheetDataError(f'11_VALIDACIONES: {key} not OK')
@@ -621,11 +646,35 @@ def parse_master(raw, *, valuation_only=False):
             'integral':{'historical_capital_usdt':_number(meta.get('Capital inicial histórico'),'capital historical'),
                         'source_note':'Google Sheets 08_INTEGRAL: valores históricos, no precios actuales',
                             'reference_date_label':historical_reference_label,'segments':segments},
-            'validation':validation,'homologation':None if unreconciled_fills or cash_validation != 'OK' else homologation,
-            'read_only_valuation':bool(unreconciled_fills or cash_validation != 'OK'),
+            'validation':validation,'homologation':None if unreconciled_fills or not cash_ok else homologation,
+            'accounting_qualification':qualification,
+            'read_only_valuation':bool(unreconciled_fills or not cash_ok),
             'unreconciled_fills':unreconciled_fills, 'workflow_pending':workflow_pending,
             'historical_ledger_counts':{'orders':historical_orders,'fills':historical_fills},'pending_ledger_count':len(pending_ledger)}
 
+
+def preflight_qualified_publication(raw):
+    """Validate hypothetical publication in memory. No mutation or external write."""
+    from copy import deepcopy
+    candidate=deepcopy(raw)
+    control={r[0]:r for r in candidate[SHEETS['control']] if r and r[0]}
+    if control['estado_publicacion'][1]!='BORRADOR' or QUALIFIED_MARKER not in str(control['comentario'][1]):
+        return None
+    stamp=datetime.now(timezone.utc).isoformat()
+    control['estado_publicacion'][1]='PUBLICADO'
+    control['snapshot_id'][1]='PREFLIGHT_NO_PUBLICADO'
+    control['publicado_utc'][1]=stamp
+    control['fecha_corte'][1]=max(str(r[10]) for r in candidate[SHEETS['positions']][1:] if r and r[0] in SYMBOLS)
+    validations={r[0]:r for r in candidate[SHEETS['validation']] if r and r[0]}
+    validations['Estado publicación'][1]='PUBLICADO'
+    validations['Total USDT conciliado'][1]=QUALIFIED_CASH
+    state=parse_master(candidate)
+    if not state.get('accounting_qualification') or state.get('read_only_valuation') or state.get('workflow_pending') or state.get('unreconciled_fills'):
+        raise SheetDataError('qualified accounting: preflight gate failed')
+    certificate=homologation_certificate(state,'PREFLIGHT_NO_PUBLICADO',stamp,stamp)
+    if certificate[-1]!=QUALIFIED_SCOPE:
+        raise SheetDataError('qualified accounting: certificate scope invalid')
+    return certificate
 
 def _remote_data():
     credentials_text=os.getenv('KAIROS_GOOGLE_SERVICE_ACCOUNT_JSON','').strip()

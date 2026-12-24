@@ -81,9 +81,9 @@
 {% block content %}
 {% set colors={'BTC':'#F59E0B','ETH':'#818CF8','SOL':'#14B8A6','LINK':'#3B82F6','HYPE':'#22C55E','ONDO':'#A78BFA','PUMP':'#EC4899'} %}
 {% set valued=total is number and total>0 %}
-<main class="partial-page" data-partial-portfolio="true" data-publication="BORRADOR" data-executive-summary="true">
+<main class="partial-page" data-partial-portfolio="true" data-publication="{{ 'PUBLICADO' if certified else 'BORRADOR' }}" data-executive-summary="true">
   <header class="partial-heading">
-    <div><h2>{{ 'Balancer' if balance else 'Portafolio 7' }}</h2><span class="partial-status" role="status">PARCIAL · NO CERTIFICADO</span></div>
+    <div><h2>{{ 'Órdenes · simulación' if orders_preview else 'Balancer' if balance else 'Portafolio 7' }}</h2><span class="partial-status" role="status">{{ 'PUBLICADO · CON SALVEDADES' if certified else 'PARCIAL · NO CERTIFICADO' }}</span></div>
     <a href="{{ request.path }}" class="btn partial-refresh">Actualizar</a>
   </header>
   {% if not balance %}
@@ -190,7 +190,7 @@
     <p class="partial-note">BTC NEVER SELL. HODL y Core protegidos. HYPE permanece transitorio, no elegible para venta o rotación hasta certificar su venue Binance.</p>
   </details>
 
-  <details class="panel partial-detail"><summary>Conciliación y fuente</summary><p class="partial-note">MASTER en BORRADOR. Expediente {{ preview.case }}. Diferencias de financiación y patrimonio, y dos cantidades individuales PUMP pendientes. Sin órdenes ejecutables, sin transferencias y sin publicación a KairosInvest. Costos provisionales; valoración no equivale a NAV certificado.</p><p class="partial-note" data-private="money">{{ preview.comment }}</p><p class="partial-note">Fuente: KairosCripto_MASTER · 02_POSICIONES, 03_LIQUIDEZ, 04_CUSTODIA y 12_PARAMETROS_KAIROS. {% if observed %}Observación Binance Spot MCP {{ observed }}.{% else %}Sin cotización Spot disponible.{% endif %}</p></details>
+  <details class="panel partial-detail"><summary>Conciliación y fuente</summary><p class="partial-note">{% if certified %}MASTER PUBLICADO con salvedades contables aceptadas. Cantidades individuales de dos compras PUMP N/D; sus importes y agregado están documentados. Sin órdenes ejecutables ni transferencias; las funciones operativas no certificadas permanecen bloqueadas.{% else %}MASTER en BORRADOR. Diferencias de financiación y patrimonio, y dos cantidades individuales PUMP pendientes. Sin órdenes ejecutables, sin transferencias y sin publicación a KairosInvest.{% endif %} Expediente {{ preview.case }}. La valoración Spot no equivale a NAV certificado.</p><p class="partial-note" data-private="money">{{ preview.comment }}</p><p class="partial-note">Fuente: KairosCripto_MASTER · 02_POSICIONES, 03_LIQUIDEZ, 04_CUSTODIA y 12_PARAMETROS_KAIROS. {% if observed %}Observación Binance Spot MCP {{ observed }}.{% else %}Sin cotización Spot disponible.{% endif %}</p></details>
   <p class="partial-note">Solo consulta / simulación · órdenes y sincronización certificada bloqueadas.</p>
 </main>
 {% endblock %}

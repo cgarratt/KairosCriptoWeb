@@ -175,7 +175,8 @@ def build_order_history(registry):
             'id': order_id or (existing['id'] if existing else ''), 'venue': venue, 'token': token,
             'side': side, 'status': status, 'stage': cells[5], 'date': date, 'date_label': label,
             'quantity': cells[8 if executed else 7], 'amount': amount, 'currency': currency,
-            'price': price, 'price_label': price_label, 'reconciled': bool(matching),
+            'price': price, 'price_label': price_label, 'reconciled': bool(matching) and _amount(cells[8 if executed else 7]) is not None,
+            'qualified_receipt': bool(executed and matching and 'AJUSTES_MENORES_ACEPTADOS' in str(cells[15] if len(cells)>15 else '') and _amount(cells[8]) is None),
         }
         if existing:
             existing.update(row)

@@ -38,7 +38,7 @@ from kairos_sheets_features import (
 )
 
 BASE = Path(__file__).parent
-APP_VERSION = '4.12.1'  # product release; distinct from Sheets schema_version=5.0.0
+APP_VERSION = '4.13.0'  # product release; distinct from Sheets schema_version=5.0.0
 app = Flask(__name__)
 # A dedicated administrator login is required; NEVER fall back to the Basic web password.
 app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE='Strict',
@@ -279,14 +279,15 @@ def portfolio_logout():
     session.clear()  # Both user and admin levels are invalidated.
     return redirect(target, code=303)
 
-def render_partial_portfolio(raw):
+def render_partial_portfolio(raw, *, certified=False):
     # Only authenticated HTML GET routes enter this function. Never bind an
     # operational state to g, and never call a writer or a certified publisher.
     from partial_portfolio import prepare_preview, value_preview
     from google_sheets_master import SHEETS
-    preview = prepare_preview(raw, SHEETS)
+    preview = prepare_preview(raw, SHEETS, certified=certified)
     rows, total, observed, plan, custody = preview['rows'], None, None, None, None
-    balance = request.path.endswith('/balancer')
+    orders_preview = request.path.endswith('/ordenes')
+    balance = request.path.endswith('/balancer') or orders_preview
     try:
         pause = _active_mcp_pause('BINANCE_MCP_URL')
         if pause: raise pause
@@ -318,7 +319,7 @@ def render_partial_portfolio(raw):
             app.logger.warning('Partial custody simulation unavailable: %s',type(exc).__name__)
     return render_template('partial_portfolio.html',master=APP_VERSION,partial_preview=True,
                            preview=preview,rows=rows,total=total,observed=observed,
-                           balance=balance,plan=plan,custody=custody)
+                           balance=balance,plan=plan,custody=custody,certified=certified,orders_preview=orders_preview)
 
 
 @app.before_request
@@ -332,17 +333,22 @@ def bind_published_sheet():
     try:
         valuation_only = request.endpoint in ('pwa_home', 'integral_portfolio_page', 'portfolio', 'spot_refresh')
         from partial_portfolio import PATHS
-        if request.method == 'GET' and request.path in PATHS and _portfolio_authorized():
+        if request.method == 'GET' and request.path in PATHS.union(('/mode/ordenes','/pwa/ordenes')) and _portfolio_authorized():
             from google_sheets_master import _remote_data, parse_master
             raw = _remote_data()
             try:
-                g.kairos_state = parse_master(raw,valuation_only=valuation_only)
+                state = parse_master(raw,valuation_only=valuation_only)
+                if state.get('accounting_qualification'):
+                    return render_partial_portfolio(raw,certified=True)
+                g.kairos_state = state
             except SheetDataError as exc:
-                if public_failure_code(exc) != 'SHEET_NOT_PUBLISHED':
+                if public_failure_code(exc) != 'SHEET_NOT_PUBLISHED' or request.path not in PATHS:
                     raise
                 return render_partial_portfolio(raw)
         else:
             g.kairos_state=get_state(force=request.method != 'GET', valuation_only=valuation_only)
+            if g.kairos_state.get('accounting_qualification') and request.method!='GET' and request.path.startswith(('/api/orders/','/api/settings/')):
+                return jsonify({'status':'READ_ONLY_QUALIFIED','reason':'Certificación contable con salvedades; gestión y cambios operativos bloqueados.'}),409
         return None
     except Exception as exc:
         incident=uuid.uuid4().hex[:10]
@@ -2104,7 +2110,7 @@ def order_history_page():
             app.logger.exception('Order history read failed id=%s', incident)
             issue, status = f'No se pudo consultar el historial en Google Sheets. ID {incident}.', 503
 
-    return render_template('order_history.html', master=APP_VERSION, tokens=sorted(tokens), filters=filters,
+    return render_template('order_history.html', master=APP_VERSION, qualified_history=bool(g.kairos_state.get('accounting_qualification')), tokens=sorted(tokens), filters=filters,
                            periods=HISTORY_PERIODS, default_period=DEFAULT_HISTORY_PERIOD,
                            rows=rows, issue=issue, undated=undated), status
 
@@ -2813,6 +2819,7 @@ def _deployed_asset_status():
     critical['portfolio7_partial_ui']=('templates/partial_portfolio.html',('data-partial-portfolio','NO CERTIFICADO','data-partial-balancer','grid-template-columns:minmax(0,1fr)','td[data-label]::before'))
     critical['portfolio7_executive_ui']=('templates/partial_portfolio.html',('data-executive-summary','data-allocation-chart','data-custody-chart','data-weight-chart'))
     critical['publication_gate_ui']=('templates/publication_gate.html',('data-publication-gate','MASTER en BORRADOR','Consultar Balancer'))
+    critical['qualified_accounting']=('qualified_accounting.py',('KCR_SALVEDADES_V1','group cost mismatch','funding bridge mismatch','patrimonial bridge mismatch'))
     files = {}
     for key, (filename, markers) in critical.items():
         try:
@@ -2908,7 +2915,7 @@ def portfolio():
         observed, dashboard = load_live_dashboard()
         if g.kairos_state['read_only_valuation']:
             return jsonify(_published_valuation(dashboard, observed))
-        return jsonify({'status':'OK', 'source':market_source()+' MCP + Google Sheets PUBLICADO',
+        return jsonify({'status':'OK_CON_SALVEDADES' if g.kairos_state.get('accounting_qualification') else 'OK', 'source':market_source()+' MCP + Google Sheets PUBLICADO',
                     'snapshot_id':g.kairos_state['control']['snapshot_id'],
                     'unreconciled_fills':g.kairos_state.get('unreconciled_fills', []),
                     'config_source':'12_PARAMETROS_KAIROS', 'observed_at':observed, **_active_dashboard(dashboard)})
@@ -3085,6 +3092,27 @@ def google_sheets_status():
 def modes_api():
     return jsonify({'status':'OK','execution':'PRELIMINARY_PAGES', 'read_only':True,
                     'modes':[dict(m, availability='PRELIMINARY_PAGE') for m in MODE_DEFS if m['slug'] in ENABLED_MODE_SLUGS]})
+
+def _qualified_release_preflight():
+    # One read-only startup probe. Log status only; do not expose balances, order IDs,
+    # raw exceptions or Google credentials. Never publish or write here.
+    from google_sheets_master import _remote_data, preflight_qualified_publication, parse_master
+    try:
+        raw=_remote_data()
+        result=preflight_qualified_publication(raw)
+        if result is not None:
+            app.logger.warning('KCR_QUALIFIED_PREFLIGHT PASS BASE_CONTABLE_CON_SALVEDADES')
+        else:
+            app.logger.info('KCR_QUALIFIED_PREFLIGHT NOT_APPLICABLE')
+    except Exception as exc:
+        # Only static validation messages or row numbers; no raw financial data.
+        import re
+        safe=re.fullmatch(r'(?:orders|fills): [A-Za-z0-9 _;/-]+(?: at row [0-9]+)?',str(exc))
+        detail=str(exc) if safe else public_failure_code(exc)
+        app.logger.error('KCR_QUALIFIED_PREFLIGHT FAIL category=%s class=%s',detail,type(exc).__name__)
+
+if os.getenv('RENDER','').lower()=='true':
+    threading.Thread(target=_qualified_release_preflight,daemon=True,name='qualified-accounting-preflight').start()
 
 if __name__=='__main__':
     app.run(host='0.0.0.0',port=int(os.environ.get('PORT','10000')))
