@@ -38,7 +38,7 @@ from kairos_sheets_features import (
 )
 
 BASE = Path(__file__).parent
-APP_VERSION = '4.12.0'  # product release; distinct from Sheets schema_version=5.0.0
+APP_VERSION = '4.12.1'  # product release; distinct from Sheets schema_version=5.0.0
 app = Flask(__name__)
 # A dedicated administrator login is required; NEVER fall back to the Basic web password.
 app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE='Strict',
@@ -347,7 +347,15 @@ def bind_published_sheet():
     except Exception as exc:
         incident=uuid.uuid4().hex[:10]
         app.logger.error('Kairos Sheets DATA_ERROR id=%s category=%s class=%s',incident,public_failure_code(exc),type(exc).__name__)
-        msg=('El MASTER permanece sin un snapshot PUBLICADO y conciliado. Portfolio y Balancer están bloqueados; no se usan datos locales.'
+        if (public_failure_code(exc)=='SHEET_NOT_PUBLISHED'
+                and request.method=='GET' and _portfolio_authorized()
+                and request.path in ('/mode/ordenes','/pwa/ordenes','/mode/historial','/pwa/historial')):
+            # Explain an expected publication gate in the requested HTML page.
+            # Never bind a draft to g, expose order candidates or bypass API gates.
+            return render_template('publication_gate.html', master=APP_VERSION,
+                                   partial_preview=True, history=request.path.endswith('/historial'),
+                                   error_id=incident),503
+        msg=('El MASTER permanece en BORRADOR. Las funciones que requieren un snapshot PUBLICADO y conciliado están bloqueadas; no se usan datos locales.'
              if public_failure_code(exc)=='SHEET_NOT_PUBLISHED' else
              'Google Sheets Master no disponible o no cumple el esquema PUBLICADO 5.0.0. No se utilizan snapshots locales.')
         if request.path.startswith('/api/'):
@@ -2804,6 +2812,7 @@ def _deployed_asset_status():
     critical['portfolio7_partial_gate']=('partial_portfolio.py',('VISTA_PARCIAL_WEB_PWA_AUTORIZADA','read_only_valuation','BORRADOR'))
     critical['portfolio7_partial_ui']=('templates/partial_portfolio.html',('data-partial-portfolio','NO CERTIFICADO','data-partial-balancer','grid-template-columns:minmax(0,1fr)','td[data-label]::before'))
     critical['portfolio7_executive_ui']=('templates/partial_portfolio.html',('data-executive-summary','data-allocation-chart','data-custody-chart','data-weight-chart'))
+    critical['publication_gate_ui']=('templates/publication_gate.html',('data-publication-gate','MASTER en BORRADOR','Consultar Balancer'))
     files = {}
     for key, (filename, markers) in critical.items():
         try:

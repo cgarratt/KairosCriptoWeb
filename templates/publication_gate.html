@@ -1,0 +1,39 @@
+{% extends 'base.html' %}
+{% block title %}Kairos · {{ 'Historial' if history else 'Órdenes' }}{% endblock %}
+{% block head %}
+<style>
+.publication-gate{width:100%;max-width:720px;min-width:0;margin:auto;display:grid;gap:14px;grid-template-columns:minmax(0,1fr)}
+.publication-gate .panel{min-width:0;margin:0;padding:18px}
+.publication-gate h2{font-size:1.35rem;margin:0 0 8px}
+.publication-gate h3{font-size:1.05rem;margin:0 0 8px}
+.publication-gate p{line-height:1.5;margin:8px 0;overflow-wrap:anywhere}
+.publication-gate .gate-status{color:var(--amber);font-size:.8rem;font-weight:750}
+.publication-gate .gate-actions{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;margin-top:16px}
+.publication-gate .gate-actions a{display:flex;align-items:center;justify-content:center;min-height:44px;text-align:center;white-space:normal}
+.publication-gate details{margin-top:16px;color:var(--muted);font-size:.82rem;overflow-wrap:anywhere}
+.publication-gate summary{cursor:pointer;padding:7px 0}
+@media(min-width:600px){.publication-gate .gate-actions{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style>
+{% endblock %}
+{% block content %}
+<main class="publication-gate" data-publication-gate="true">
+  <section class="panel" aria-labelledby="gate-title">
+    <h2 id="gate-title">{{ 'Historial' if history else 'Órdenes' }}</h2>
+    <span class="gate-status" role="status">MASTER en BORRADOR</span>
+    {% if history %}
+      <p>La vista de historial certificado requiere un snapshot publicado. Los registros existentes se conservan en el MASTER.</p>
+    {% else %}
+      <p>La gestión de órdenes está temporalmente bloqueada hasta certificar el MASTER.</p>
+      <p>Las propuestas hipotéticas se consultan en Balancer. Esta pantalla no significa que no existan órdenes.</p>
+    {% endif %}
+    <div class="gate-actions">
+      <a class="btn primary" href="{{ '/pwa/balancer' if request.path.startswith('/pwa/') else '/mode/balancer' }}">Consultar Balancer</a>
+      <a class="btn" href="{{ '/pwa/portafolio' if request.path.startswith('/pwa/') else '/mode/portafolio' }}">Ver portafolio</a>
+    </div>
+    <details><summary>Detalle del bloqueo</summary>
+      <p>La publicación oficial permanece pendiente. No se usan saldos históricos ni se habilitan órdenes ejecutables, cambios de estado o transferencias.</p>
+      <p>Referencia: {{ error_id }} · SHEET_NOT_PUBLISHED</p>
+    </details>
+  </section>
+</main>
+{% endblock %}
