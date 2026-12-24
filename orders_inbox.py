@@ -38,9 +38,9 @@ def tradingbot_tokens(value,tiers):
     if not isinstance(value,str) or not value.startswith('T1_ONLY:'):
         raise ValueError('DATA ERROR: invalid TradingBot universe')
     result=tuple(x.strip().upper() for x in value.split(':',1)[1].split(','))
-    if (len(result)!=5 or len(set(result))!=5 or
-        set(result)!={'BTC','ETH','SOL','LINK','HYPE'} or
-        any(tiers.get(token)!='T1' for token in result)):
+    approved={token for token,tier in tiers.items() if tier=='T1'}
+    if (not result or len(set(result))!=len(result) or set(result)!=approved
+        or 'BTC' not in approved):
         raise ValueError('DATA ERROR: unapproved TradingBot tokens')
     return result
 
@@ -379,7 +379,7 @@ def portfolio_candidates(d, bal, drift_band_pp=1.0):
                 holdings[token]+=amount
                 crypto+=amount
             candidates.append({
-                'token':token,'venue':VENUES.get(token,'Sin asignar'),
+                'token':token,'venue':suggestion.get('venue') or VENUES.get(token,'Sin asignar'),
                 'category':'BALANCE','side':side,'mode':'Balancer',
                 'wave':'INFRA' if side=='BUY' else 'SOBRE',
                 'stage':'REBALANCEO','fib':None,'spot':spot,'limit':None,

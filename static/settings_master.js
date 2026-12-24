@@ -4,7 +4,7 @@
   const names={portfolio_goals:'Objetivos de gestión del portafolio',units:'Maestro de unidades',targets:'Objetivos y Tiers',tier_custody:'Custodia por Tier',
     liquidity:'Liquidez por venue',capital_targets:'Objetivos de liquidez y ReservaTrading (%)',parameters:'Parámetros',pivots:'Pivotes y referencias',mcp:'Estado de conexiones MCP'};
   const desc={portfolio_goals:'Una sola vista: Cripto vs Liquidez, tiers activos, objetivos de USDT/Reservas y HODL/Core/Exchange. Los cuatro grupos se validan y publican en la misma revisión, sin modificar saldos físicos.',units:'02_POSICIONES · Unidades HODL, Core y Exchange; inversión remanente. Total y costo medio se calculan automáticamente.',
-    targets:'02_POSICIONES · Objetivos de los 12 activos; la suma debe ser 100%.',
+    targets:'02_POSICIONES · Objetivos de los activos vigentes; la suma debe ser 100%.',
     tier_custody:'04_CUSTODIA · Porcentajes simulados por Tier; no realiza traspasos reales.',
     liquidity:'03_LIQUIDEZ · Saldos USDT reales por venue; Quantfury se cuenta una sola vez. Para porcentajes objetivo abre «Objetivos de liquidez y ReservaTrading (%)».',
     capital_targets:'08_INTEGRAL · Objetivos de distribución del capital histórico (%). Liquidez y Trading/ReservaTrading son objetivos, NO saldos reales ni políticas de ejecución. Los cuatro segmentos deben sumar 100%; no altera 03_LIQUIDEZ ni la reserva física Quantfury.',

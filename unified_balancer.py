@@ -1,6 +1,7 @@
 """KairosCripto 4.10.0. One read-only plan per published snapshot and MCP observation."""
 import json
 import math
+from venue_allocation import cash_from_snapshot
 from orders_inbox import (allocate_infra_buys, overweight_sell_plan,
                           sell_capacity_usdt, TIER_SELL_FRACTIONS)
 
@@ -49,7 +50,11 @@ def _entry(params, snapshot, row):
 def _capacity(row, entry):
     # Share the same cumulative allowance across both legs. A missing plan
     # never licenses a BTC rotation, even when its profit is verified.
+    if row.get('balancer_venue_locked'):
+        return 0., None
     cap = sell_capacity_usdt(row) / row['price']
+    fraction = row.get('balancer_sell_fraction', TIER_SELL_FRACTIONS[row['tier']])
+    cap = min(cap, max(0., row['units'] * fraction - row['reserved_sell_units']))
     plan = entry.get('plan') if entry else None
     if plan is None:
         return cap, None
@@ -59,13 +64,26 @@ def _capacity(row, entry):
     if not (plan['start'] > 0 and plan['pendingProfitUnits'] <= plan['pending']
             <= plan['reserved'] == row['reserved_sell_units']):
         return 0., None
-    tier_left = plan['start'] * TIER_SELL_FRACTIONS[row['tier']] - plan['filled'] - plan['pending']
+    tier_left = plan['start'] * fraction - plan['filled'] - plan['pending']
     return max(0., min(tier_left, row['exchange_units'] - plan['reserved'],
                        row['units'] - row['hodl_units'] - row['core_units'])), plan
 
 
 def consolidate(rows, reserve, band, state):
     params = state['parameters']
+    # Portfolio 7 uses Binance-only operational cash and a nominal 30%
+    # Exchange cap from approved custody. Hyperliquid HYPE is transitory:
+    # the aggregate position is not evidence of Binance sellable units.
+    portfolio7 = state.get('portfolio7', False)
+    hype_binance_verified = False
+    if portfolio7:
+        reserve = min(reserve, cash_from_snapshot(state['snapshot']).get('Binance', 0.))
+        hype_venue = params.get('EXCHANGE_VENUE_HYPE', {})
+        hype_binance_verified = (hype_venue.get('status') == 'APROBADO'
+                                 and hype_venue.get('value') == 'Binance')
+        rows = [{**r, 'balancer_sell_fraction': state['custody_policy'][r['tier']][2],
+                 'balancer_venue_locked': r['token']=='HYPE' and not hype_binance_verified}
+                for r in rows]
     snapshot = state.get('control', {}).get('snapshot_id')
     enabled = all(_approved(params, k) == v and type(_approved(params, k)) is type(v)
                   for k, v in POLICY.items())
@@ -183,7 +201,13 @@ def consolidate(rows, reserve, band, state):
                         label='Rotación propuesta' if qty else 'Sin cupo adicional')
     weights = [dict(token=r['token'], current=r['weight'], target=r['target'],
                     post=verified[r['token']] / final if final else None) for r in rows]
-    return dict(sells=sales, sale_total=sale_total, budget=budget, reserve=reserve,
+    if portfolio7:
+        for leg in (sales, current_buys, buys, rotations):
+            for item in leg:
+                item['venue'] = 'Binance'
+        # Simulated gross SELL proceeds are not settled cash. HYPE positions in
+        # transit are included in weights, not assigned a sale/rotation.
+    return dict(portfolio7=portfolio7, hype_binance_verified=hype_binance_verified, sells=sales, sale_total=sale_total, budget=budget, reserve=reserve,
                 conditional_buys=buys, buy_total=spent, remaining_budget=max(0., budget-spent),
                 buys=current_buys, btc_rows=rotations, btc_ready=ready,
                 btc_total=sum(moved.values()) / btc if moved else None,

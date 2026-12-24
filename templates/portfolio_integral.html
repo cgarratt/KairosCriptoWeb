@@ -167,7 +167,7 @@
  </article>
  {% endif %}
 </div>
-<!-- Fila 1: current capital by custody, current allocation 12 tokens + USDT -->
+<!-- Fila 1: current capital by custody, active allocation + USDT -->
 <div class="port-pair" data-layout-row="1">
  <article class="port-card" data-capital-chart="donut" data-source="02_POSICIONES_03_LIQUIDEZ_BINANCE_SPOT">
   <div class="port-card-head"><div><h3>Distribución actual del capital</h3><p class="sub">Patrimonio actual por custodia y liquidez · corte {{ g.kairos_state['control']['fecha_corte'] }} · Spot {{ spot_observed or 'N/D' }}.</p></div></div>
@@ -193,10 +193,10 @@
   <p class="port-foot">Fuente: MASTER PUBLICADO 02_POSICIONES y 03_LIQUIDEZ + {{ spot_source }} MCP. HODL/Core y Exchange se valorizan a Spot; liquidez operativa = USDT físico − QF. ReservaTrading QF está incluida una sola vez. No se incluyen pérdidas históricas realizadas ni objetivos.</p>
   {% else %}<div class="port-empty"><strong>Distribución actual N/D</strong>Sin inventario PUBLICADO y precios Spot completos no se muestra composición de capital ni valores históricos como sustituto.</div>{% endif %}
  </article>
- <article class="port-card" data-allocation-chart="13"><div class="port-card-head"><div><h3>Allocation por token (incluye USDT)</h3><p class="sub">Distribución actual del patrimonio completo · datos Spot.</p></div></div>
+ <article class="port-card" data-allocation-chart="{{ (active_count|default(portfolio_rows|length)) + 1 }}"><div class="port-card-head"><div><h3>Allocation por token (incluye USDT)</h3><p class="sub">Distribución actual del patrimonio completo · datos Spot.</p></div></div>
  {% if allocation %}{% set aacc=namespace(distance=0.0) %}
- <div class="port-donut-layout port-allocation-donut-layout"><svg class="port-donut" viewBox="0 0 220 220" role="img" aria-label="Allocation de 12 activos y USDT"><circle class="integral-donut-base" cx="110" cy="110" r="72"/><g transform="rotate(-90 110 110)">{% for it in allocation['items'] %}{% set arc=it.pct/100*circumference %}{% if arc>0 %}<circle class="integral-donut-sector" data-allocation-token="{{ it.token }}" cx="110" cy="110" r="72" stroke="{{ it.color }}" stroke-dasharray="{{ '%.5f'|format(arc) }} {{ circumference }}" stroke-dashoffset="{{ '%.5f'|format(-aacc.distance) }}"><title>{{ it.token }}: {{ '${:,.2f}'.format(it.value) }} ({{ '%.2f'|format(it.pct) }}%)</title></circle>{% endif %}{% set aacc.distance=aacc.distance+arc %}{% endfor %}</g><text class="integral-donut-caption" x="110" y="96">Patrimonio actual</text><text class="integral-donut-center" x="110" y="114">{{ '${:,.0f}'.format(allocation.total) }}</text><text class="integral-donut-caption" x="110" y="134">USDT · total</text></svg>
- {# All 13 components remain visible. USDT is not counted as one of the 12 crypto tokens. #}
+ <div class="port-donut-layout port-allocation-donut-layout"><svg class="port-donut" viewBox="0 0 220 220" role="img" aria-label="Allocation de {{ active_count|default(portfolio_rows|length) }} activos y USDT"><circle class="integral-donut-base" cx="110" cy="110" r="72"/><g transform="rotate(-90 110 110)">{% for it in allocation['items'] %}{% set arc=it.pct/100*circumference %}{% if arc>0 %}<circle class="integral-donut-sector" data-allocation-token="{{ it.token }}" cx="110" cy="110" r="72" stroke="{{ it.color }}" stroke-dasharray="{{ '%.5f'|format(arc) }} {{ circumference }}" stroke-dashoffset="{{ '%.5f'|format(-aacc.distance) }}"><title>{{ it.token }}: {{ '${:,.2f}'.format(it.value) }} ({{ '%.2f'|format(it.pct) }}%)</title></circle>{% endif %}{% set aacc.distance=aacc.distance+arc %}{% endfor %}</g><text class="integral-donut-caption" x="110" y="96">Patrimonio actual</text><text class="integral-donut-center" x="110" y="114">{{ '${:,.0f}'.format(allocation.total) }}</text><text class="integral-donut-caption" x="110" y="134">USDT · total</text></svg>
+ {# USDT is a separate component; retired assets stay in the historical ledger. #}
  {% set cash_items=allocation['items']|selectattr('token','equalto','USDT')|list %}
  {% set crypto_items=allocation['items']|rejectattr('token','equalto','USDT')|list %}
  {% set split=(crypto_items|length + 1)//2 %}
@@ -217,7 +217,7 @@
    {% endfor %}
   </div>
  </div></div>
- {% else %}<div class="port-empty"><strong>Allocation no disponible</strong>Requiere la valoración completa de los 12 tokens mediante {{ spot_source }} MCP.</div>{% endif %}
+ {% else %}<div class="port-empty"><strong>Allocation no disponible</strong>Requiere la valoración completa de los tokens activos mediante {{ spot_source }} MCP.</div>{% endif %}
  </article>
 </div>
 <!-- Fila 2: BSI historical chart (informational) / compact unrealized PnL -->
@@ -256,17 +256,17 @@
  {% else %}<div class="port-empty">Sin cotizaciones completas para la distribución por categoría.</div>{% endif %}</article>
  <article class="port-card" data-composition-chart="tokens"><div class="port-card-head"><div><h3>Composición del portafolio</h3><p class="sub">Peso actual vs. objetivo · {{ portfolio_rows|length }} tokens activos (sin USDT)</p></div><div class="port-chart-key"><span><i style="background:#267ce5"></i>Actual</span><span><i style="background:#cad6e6"></i>Objetivo</span></div></div>
  {% if portfolio_rows %}<div class="port-token-scroller"><div class="port-token-chart">{% for r in portfolio_rows %}<div class="port-token-col" title="{{ r.token }}: {{ r.status }} · {{ '%+.2f'|format(r.drift_pp) }} pp"><strong>{{ '%.1f'|format(r.weight*100) }}%</strong><div class="port-token-bars"><div class="port-token-bar" style="height:{{ r.weight*100/30*100 }}%" title="{{ r.token }} actual {{ '%.2f'|format(r.weight*100) }}%"></div><div class="port-token-bar target" style="height:{{ r.target*100/30*100 }}%" title="{{ r.token }} objetivo {{ '%.2f'|format(r.target*100) }}%"></div></div><small>{{ coin_tag(r.token) }}</small></div>{% endfor %}</div></div><p class="port-foot">Objetivos de 02_POSICIONES; desviaciones comparadas contra la manga cripto.</p>
- {% else %}<div class="port-empty">Sin cotizaciones completas para comparar los 12 tokens.</div>{% endif %}</article>
+ {% else %}<div class="port-empty">Sin cotizaciones completas para comparar los tokens activos.</div>{% endif %}</article>
 </div>
 {% endif %}
 <!-- Fila 4: one executive token table; no duplicate history/BSI collapsible sections -->
 <div class="port-pair" data-layout-row="4" style="grid-template-columns:minmax(0,1fr)">
- <article class="port-card" data-portfolio-executive="12">
-  <div class="port-card-head"><div><h3>Seguimiento del portafolio</h3><p class="sub">Tabla ejecutiva · 12 tokens · unidades y valoración actual, una sola fuente publicada.</p></div><span class="port-badge">Spot MCP · {{ spot_observed or 'N/D' }}</span></div>
+ <article class="port-card" data-portfolio-executive="{{ active_count|default(portfolio_rows|length) }}">
+  <div class="port-card-head"><div><h3>Seguimiento del portafolio</h3><p class="sub">Tabla ejecutiva · {{ active_count|default(portfolio_rows|length) }} tokens activos · unidades y valoración actual, una sola fuente publicada.</p></div><span class="port-badge">Spot MCP · {{ spot_observed or 'N/D' }}</span></div>
   {% if portfolio_rows %}<div class="port-table-scroll"><table class="port-executive"><thead><tr><th>Token</th>{% if mobile %}<th>Nivel</th>{% endif %}<th>Precio Spot</th><th>Unidades</th><th>HODL</th><th>Core</th><th>Exchange</th><th>Valor USDT</th><th>Valor BTC</th><th>Peso cripto</th><th>Target</th><th>Drift pp</th>{% if not mobile %}<th>Estado</th>{% endif %}</tr></thead><tbody>
   {% for r in portfolio_rows %}<tr><td>{{ coin_tag(r.token) }}</td>{% if mobile %}<td><span class="port-status {{ r.status if r.status in ['INFRA','SOBRE','NEUTRAL'] else 'NEUTRAL' }}" data-status="{{ r.status if r.status in ['INFRA','SOBRE','NEUTRAL'] else 'NEUTRAL' }}">{{ r.status if r.status in ['INFRA','SOBRE','NEUTRAL'] else 'NEUTRAL' }}</span></td>{% endif %}<td data-private="money">{{ '${:,.8f}'.format(r.price).rstrip('0').rstrip('.') }}</td><td data-private="money">{{ '{:,.8f}'.format(r.units).rstrip('0').rstrip('.') }}</td><td data-private="money">{{ '{:,.8f}'.format(r.hodl_units).rstrip('0').rstrip('.') }}</td><td data-private="money">{{ '{:,.8f}'.format(r.core_units).rstrip('0').rstrip('.') }}</td><td data-private="money">{{ '{:,.8f}'.format(r.exchange_units).rstrip('0').rstrip('.') }}</td><td data-private="money">{{ '${:,.2f}'.format(r.value) }}</td><td data-private="money">{{ '{:.8f}'.format(r.value/btc_reference_price) if btc_reference_price else 'N/D' }}</td><td>{{ '%.2f%%'|format(r.weight*100) }}</td><td>{{ '%.2f%%'|format(r.target*100) }}</td><td>{{ '%+.2f'|format(r.drift_pp) }}</td>{% if not mobile %}<td><span class="port-status {{ r.status if r.status in ['INFRA','SOBRE','NEUTRAL'] else 'NEUTRAL' }}" data-status="{{ r.status if r.status in ['INFRA','SOBRE','NEUTRAL'] else 'NEUTRAL' }}">{{ r.status if r.status in ['INFRA','SOBRE','NEUTRAL'] else 'NEUTRAL' }}</span></td>{% endif %}</tr>{% endfor %}</tbody>
   <tfoot><tr><td>TOTAL</td><td colspan="{{ 6 if mobile else 5 }}">Cripto + USDT físico</td><td data-private="money">{{ '${:,.2f}'.format(spot.total) if spot else 'N/D' }}</td><td data-private="money">{{ '{:.8f}'.format(btc_total) if btc_total is not none else 'N/D' }}</td><td colspan="{{ 3 if mobile else 4 }}">100% manga cripto excluye USDT</td></tr></tfoot></table></div>
-  {% else %}<div class="port-empty"><strong>Datos Spot no disponibles</strong>Se requiere la valoración verificable de los 12 tokens.</div>{% endif %}
+  {% else %}<div class="port-empty"><strong>Datos Spot no disponibles</strong>Se requiere la valoración verificable de los tokens activos.</div>{% endif %}
   <div class="port-summary-columns">
     <div><small>USDT operativo</small><strong data-private="money">{{ '${:,.2f}'.format(spot.liquidity) if spot else 'N/D' }}</strong></div>
     <div><small>Reserva Trading QF</small><strong data-private="money">{{ '${:,.2f}'.format(spot.trading) if spot else 'N/D' }}</strong></div>

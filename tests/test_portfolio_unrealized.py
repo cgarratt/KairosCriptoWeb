@@ -147,12 +147,12 @@ def test_portfolio_approved_four_row_layout():
     rows=[html.index('data-layout-row="'+str(i)+'"') for i in range(1,5)]
     assert rows==sorted(rows)
     first=html[rows[0]:rows[1]]
-    assert first.index('data-capital-chart="donut"')<first.index('data-allocation-chart="13"')
+    assert first.index('data-capital-chart="donut"')<first.index('data-allocation-chart=')
     second=html[rows[1]:rows[2]]
     assert second.index('data-bsi-chart="archived"')<second.index('data-portfolio-chart="unrealized"')
     third=html[rows[2]:rows[3]]
     assert third.index('data-category-chart="tier"')<third.index('data-composition-chart="tokens"')
-    assert 'data-portfolio-executive="12"' in html[rows[3]:]
+    assert 'data-portfolio-executive="{{ active_count' in html[rows[3]:]
     assert 'data-tracking-chart="portfolio"' not in html
     assert 'data-history-chart' not in html
     assert '/api/portfolio-repricing' not in html
@@ -283,14 +283,15 @@ def test_v2032_allocation_legend_twelve_crypto_six_per_column_and_usdt_once():
     import re
     template=(ROOT/'templates/portfolio_integral.html').read_text()
     html=template[template.index('{% macro coin_tag'):template.index('<div class="port-page">')]
-    part=template[template.index('<article class="port-card" data-allocation-chart="13"'):template.index('<!-- Fila 2:',template.index('data-allocation-chart="13"'))]
+    part=template[template.index('<article class="port-card" data-allocation-chart='):template.index('<!-- Fila 2:',template.index('data-allocation-chart='))]
     amounts={'BTC':130,'ETH':120,'SOL':110,'LINK':100,'HYPE':90,'HBAR':80,
              'SUI':70,'ONDO':60,'PUMP':50,'PLUME':40,'VIRTUAL':30,'PEPE':20}
     rows=[{'token':t,'value':v} for t,v in amounts.items()]
     allocations=portfolio_allocation(rows,200)
     env=Environment(loader=FileSystemLoader(ROOT/'templates'))
     fragment=env.from_string(html+part).render(allocation=allocations,circumference=452.389342,
-                                              g=SimpleNamespace())
+                                              g=SimpleNamespace(),active_count=12,portfolio_rows=rows)
+    assert 'data-allocation-chart="13"' in fragment
     assert fragment.count('data-allocation-token=')==13
     assert fragment.count('data-allocation-cash="USDT"')==1
     assert fragment.count('data-allocation-legend-token=')==12

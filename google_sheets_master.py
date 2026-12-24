@@ -98,7 +98,7 @@ def homologation_certificate(state, snapshot_id, published_utc, certified_utc):
     if _required_custody_tiers(state['tiers'], state['targets'], snap['holdings_total']).difference(state['custody_policy']):
         raise SheetDataError('homologation: incomplete custody policy')
     if any(k not in state['validation'] or state['validation'][k]!='OK'
-           for k in ('12 tokens Kairos presentes','Targets cripto suman 100%',
+           for k in (state.get('universe_control','12 tokens Kairos presentes'),'Targets cripto suman 100%',
                      'Custodia suma unidades','Total USDT conciliado','Reserva QF sin duplicar')):
         raise SheetDataError('homologation: pending critical validations')
     cash=float(snap['physical_total_USDT'])
@@ -552,12 +552,48 @@ def parse_master(raw, *, valuation_only=False):
     historical_date_refs=sorted(set(re.findall(r'\b(\d{1,2}/\d{1,2})(?:/\d{4})?\b', ' '.join(historical_notes))))
     historical_reference_label=(' / '.join(historical_date_refs) + ' (año no indicado en la hoja)') if historical_date_refs else 'N/D (fecha no publicada)'
     validation={r[0]:_cell(r,1) for r in blocks['validation'][1:] if r and r[0]}
-    universe_ok = validation.get('12 tokens Kairos presentes') == 'OK'
-    if not universe_ok and validation.get('10 tokens activos y 2 retirados') == 'OK':
-        universe_ok = sum(tiers[s] == 'RETIRADO' and targets[s] == holdings[s] == 0 for s in SYMBOLS) == 2
+    # The twelve rows are the historical registry, not the investment universe.
+    retired = {s for s in SYMBOLS if tiers[s] == 'RETIRADO'}
+    active_tokens = [s for s in holdings if s not in retired]
+    if any(targets[s] != 0 or holdings[s] != 0
+           for s in retired):
+        raise SheetDataError('02_POSICIONES: retired position not zero')
+    if any(tiers[s] not in ('T1','T2','T3') or targets[s] <= 0 for s in active_tokens):
+        raise SheetDataError('02_POSICIONES: invalid active position')
+    count = params.get('ACTIVE_TOKEN_COUNT')
+    if count is not None and (count['status'] not in _APPROVED
+            or _number(count['value'], 'ACTIVE_TOKEN_COUNT') != len(active_tokens)):
+        raise SheetDataError('12_PARAMETROS_KAIROS: active token count mismatch')
+    if len(active_tokens) == 7:
+        # Explicitly homologate Portfolio 7, never relabel old controls to pass.
+        if count is None or set(active_tokens) != {'BTC','ETH','SOL','LINK','HYPE','ONDO','PUMPFUN'}:
+            raise SheetDataError('02_POSICIONES: Portfolio 7 universe not approved')
+        approved_weights={'BTC':.30,'ETH':.15,'SOL':.15,'LINK':.10,'HYPE':.10,'ONDO':.10,'PUMPFUN':.10}
+        if any(not _almost(targets[s], w) for s,w in approved_weights.items()):
+            raise SheetDataError('02_POSICIONES: Portfolio 7 target mismatch')
+        if {s for s in active_tokens if tiers[s]=='T1'} != {'BTC','ETH','SOL'} or any(
+                tiers[s] != 'T2' for s in ('LINK','HYPE','ONDO','PUMPFUN')):
+            raise SheetDataError('02_POSICIONES: Portfolio 7 tier mismatch')
+        for tier,key in (('T1','TIER_1_TARGET'),('T2','TIER_2_TARGET')):
+            item=params.get(key,{})
+            if item.get('status') not in _APPROVED or not _almost(
+                    _number(item.get('value'),key),sum(targets[s] for s in active_tokens if tiers[s]==tier)):
+                raise SheetDataError('12_PARAMETROS_KAIROS: tier target mismatch')
+        if custody.get('BTC') != [holdings['BTC'],0,0]:
+            raise SheetDataError('02_POSICIONES: BTC must remain 100% HODL')
+        if not all(_almost(a,b) for a,b in zip(custody_targets['T1'],(.4,.3,.3))) or not all(
+                _almost(a,b) for a,b in zip(custody_targets['T2'],(0,.7,.3))):
+            raise SheetDataError('04_CUSTODIA: Portfolio 7 custody policy mismatch')
+        universe_control = '7 tokens activos y 5 retirados'
+        universe_ok = validation.get(universe_control) == 'OK'
+    else:
+        universe_control = '12 tokens Kairos presentes'
+        universe_ok = validation.get(universe_control) == 'OK'
+        if not universe_ok and validation.get('10 tokens activos y 2 retirados') == 'OK':
+            universe_control = '10 tokens activos y 2 retirados'
+            universe_ok = len(retired) == 2
     if not universe_ok:
-        raise SheetDataError('11_VALIDACIONES: 12 tokens Kairos presentes not OK')
-    validation['12 tokens Kairos presentes'] = 'OK'
+        raise SheetDataError('11_VALIDACIONES: active universe not OK')
     cash_validation = validation.get('Total USDT conciliado')
     if cash_validation != 'OK' and not (valuation_only and cash_validation == 'PENDIENTE_COMISION_BTC'):
         raise SheetDataError('11_VALIDACIONES: Total USDT conciliado not OK')
@@ -576,7 +612,7 @@ def parse_master(raw, *, valuation_only=False):
               'foreign_quote_pending':pending_foreign_quotes,
               'quarantined_venue_usdt':quarantined_venue_usdt,
               'reserved_sell_units_by_token':reservations}
-    return {'control':ctrl,'snapshot':snapshot,'tokens':list(holdings), 'targets':targets,'tiers':tiers,
+    return {'control':ctrl,'snapshot':snapshot,'tokens':list(holdings), 'active_tokens':active_tokens, 'universe_control':universe_control, 'portfolio7':len(active_tokens)==7, 'targets':targets,'tiers':tiers,
             'cost_basis':costs, 'parameters':params, 'custody_policy':custody_targets,
             'wave_pivots':wave_pivots,
             'o2_levels':{'source':'Google Sheets 07_PIVOTES: CL/O1 estimados o confirmados por onda; referencias históricas supletorias, simulación',

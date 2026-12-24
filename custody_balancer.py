@@ -40,7 +40,7 @@ def _qty(value: Decimal) -> Decimal:
 def compare_custody(positions: Mapping[str, Mapping[str, Any]],
                     custody_policy: Mapping[str, Mapping[str, Any]],
                     *, reserved_exchange: Mapping[str, Any] | None = None,
-                    min_transfer_fraction=0) -> dict:
+                    min_transfer_fraction=0, btc_hodl_only=False) -> dict:
     """Compute nominal targets, feasible post-transfer holdings and exact transfer units.
 
     Current holdings remain intact. The feasible result is monotone: only *unreserved*
@@ -72,6 +72,8 @@ def compare_custody(positions: Mapping[str, Mapping[str, Any]],
         elif not isinstance(policy, Mapping):
             raise CustodyError(f'{tier}: distribución no reconocida')
         ratios={key:_decimal(policy.get(key),f'{tier}.{key}') for key in LABELS}
+        if btc_hodl_only and token == 'BTC':
+            ratios=dict(hodl=Decimal(1),core=Decimal(0),exchange=Decimal(0))
         if sum(ratios.values()) != 1:
             raise CustodyError(f'{tier}: distribución publicada debe sumar 100%')
         actual={key:_decimal(row.get(key),f'{token}.{key}') for key in LABELS}

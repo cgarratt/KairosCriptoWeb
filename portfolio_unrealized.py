@@ -66,7 +66,19 @@ ALLOCATION_COLORS = {'USDT':'#2080ed','BTC':'#ed9e34','ETH':'#7551d9',
                      'PUMP':'#e98b7d','PLUME':'#29b7bb','VIRTUAL':'#ae65e9','PEPE':'#bfa752'}
 
 
-def current_capital_distribution(rows, physical_usdt, qf_real, *, portfolio_total=None):
+def _require_universe(rows, expected_tokens):
+    # Legacy callers retain exact twelve-row requirement. Live callers give
+    # the validated active universe, so missing or duplicated assets fail.
+    if expected_tokens is None:
+        if len(rows) != 12: raise ValueError('Se requieren 12 tokens')
+        return
+    expected = set(expected_tokens)
+    actual = [str(r['token']).replace('PUMPFUN','PUMP') for r in rows]
+    if not expected or len(actual) != len(expected) or set(actual) != expected:
+        raise ValueError('Universo de activos incompleto o duplicado')
+
+
+def current_capital_distribution(rows, physical_usdt, qf_real, *, portfolio_total=None, expected_tokens=None):
     """Four disjoint, current Spot-valued capital segments.
 
     Inputs must come from the same validated PUBLICADO snapshot and Binance
@@ -78,8 +90,7 @@ def current_capital_distribution(rows, physical_usdt, qf_real, *, portfolio_tota
     reserve=_finite(qf_real)
     if cash is None or reserve is None or reserve > cash:
         raise ValueError('Liquidez física/QF no conciliada')
-    if len(rows)!=12:
-        raise ValueError('Se requieren 12 tokens para distribución de capital')
+    _require_universe(rows, expected_tokens)
     holdings_value=0.0
     exchange_value=0.0
     for row in rows:
@@ -116,7 +127,7 @@ def current_capital_distribution(rows, physical_usdt, qf_real, *, portfolio_tota
             'qf_included_once':True}
 
 
-def portfolio_allocation(rows, physical_usdt):
+def portfolio_allocation(rows, physical_usdt, *, expected_tokens=None):
     """13 mutually-exclusive current amounts, including *physical* USDT once.
 
     All quantities/prices must originate from a validated published snapshot and MCP.
@@ -124,8 +135,7 @@ def portfolio_allocation(rows, physical_usdt):
     """
     if isinstance(physical_usdt, bool) or not isinstance(physical_usdt,(int,float)) or not _math.isfinite(physical_usdt) or physical_usdt<0:
         raise ValueError('USDT físico inválido')
-    if len(rows)!=12:
-        raise ValueError('Se requieren los 12 tokens')
+    _require_universe(rows, expected_tokens)
     values=[]
     for row in rows:
         value=row.get('value')
@@ -142,9 +152,9 @@ def portfolio_allocation(rows, physical_usdt):
     return {'items':items,'total':total,'crypto':total-physical_usdt,'physical_cash':physical_usdt}
 
 
-def category_allocation(rows):
+def category_allocation(rows, *, expected_tokens=None):
     """Crypto-only allocation vs published tier targets, without USDT."""
-    if len(rows)!=12:raise ValueError('Se requieren 12 activos para distribución por Tier')
+    _require_universe(rows, expected_tokens)
     total=sum(float(r['value']) for r in rows)
     if total<=0:raise ValueError('Manga cripto sin valoración')
     output=[]

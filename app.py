@@ -19,7 +19,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from admin_origin import same_origin_allowed, valid_logout_csrf
 
-from flask import Flask, Response, jsonify, render_template, request, abort, redirect, g, session, url_for
+from flask import Flask, Response, jsonify, render_template, request, abort, redirect, g, session, url_for, has_app_context
 from fastmcp import Client
 from wave_macro_context import resolve as resolve_weekly_wave_context, resolve_long_term_buy
 from forecast_fibo_policy import defaults_from_master
@@ -38,7 +38,7 @@ from kairos_sheets_features import (
 )
 
 BASE = Path(__file__).parent
-APP_VERSION = '4.10.0'  # product release; distinct from Sheets schema_version=5.0.0
+APP_VERSION = '4.11.0'  # product release; distinct from Sheets schema_version=5.0.0
 app = Flask(__name__)
 # A dedicated administrator login is required; NEVER fall back to the Basic web password.
 app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE='Strict',
@@ -294,7 +294,9 @@ def bind_published_sheet():
     except Exception as exc:
         incident=uuid.uuid4().hex[:10]
         app.logger.error('Kairos Sheets DATA_ERROR id=%s category=%s class=%s',incident,public_failure_code(exc),type(exc).__name__)
-        msg='Google Sheets Master no disponible o no cumple el esquema PUBLICADO 5.0.0. No se utilizan snapshots locales.'
+        msg=('El MASTER permanece sin un snapshot PUBLICADO y conciliado. Portfolio y Balancer están bloqueados; no se usan datos locales.'
+             if public_failure_code(exc)=='SHEET_NOT_PUBLISHED' else
+             'Google Sheets Master no disponible o no cumple el esquema PUBLICADO 5.0.0. No se utilizan snapshots locales.')
         if request.path.startswith('/api/'):
             return jsonify({'status':'DATA_ERROR','origin':'GOOGLE_SHEETS','reason':msg,'category':public_failure_code(exc),'error_id':incident}),503
         return render_template('sheet_error.html',master=APP_VERSION,error_id=incident,message=msg,error_category=public_failure_code(exc)),503
@@ -471,7 +473,9 @@ def _save_snapshot(result):
 
 async def _spot_call(env_name, tool):
     # Bound connection, MCP handshake and tool invocation together.
-    return await asyncio.wait_for(call_mcp(env_name, tool, {}), timeout=_mcp_timeout(env_name, tool))
+    state = getattr(g, 'kairos_state', {}) if has_app_context() else {}
+    args = {'symbols': [('PUMP' if t=='PUMPFUN' else t)+'USDT' for t in state['active_tokens']]} if state.get('portfolio7') else {}
+    return await asyncio.wait_for(call_mcp(env_name, tool, args), timeout=_mcp_timeout(env_name, tool))
 
 
 def _refresh_binance_snapshot():
@@ -797,7 +801,7 @@ def executive_risk_index(rows, physical_usdt):
     """PRI v1: transparent 0-100 exposure proxy; not VaR or a forecast."""
     crypto=sum(float(r['value']) for r in rows)
     total=crypto+float(physical_usdt)
-    if total<=0 or crypto<=0 or len(rows)!=12:return None
+    if total<=0 or crypto<=0 or not rows:return None
     weights=[float(r['value'])/crypto for r in rows]
     targets=[float(r['target']) for r in rows]
     liquidity_pct=100*float(physical_usdt)/total
@@ -973,7 +977,7 @@ def portfolio_profitability(rows):
 def core_dashboard(prices):
     rows=[]
     portfolio_crypto=0.0
-    for token in TOKENS:
+    for token in g.kairos_state.get('active_tokens', TOKENS):
         key = 'PUMPFUN' if token == 'PUMPFUN' else token
         market_key = 'PUMP' if token == 'PUMPFUN' else token
         price = prices[market_key]
@@ -1034,18 +1038,18 @@ def _validate_spot_payload(data, *, required_tokens=None):
     expected_source=data.get('source')
     if expected_source not in ('Binance Spot','KuCoin Spot'):
         raise ValueError('Unknown Spot source')
-    if len(records)!=12:raise ValueError('Expected exactly 12 prices')
+    if not records or len(records)>len(MCP_MARKET_TOKENS):raise ValueError('Invalid Spot record count')
     prices={}
     for record in records:
         s=record['symbol']
         if record.get('source',expected_source)!=expected_source:raise ValueError('Mixed Spot sources')
-        if not s.endswith('USDT') or s[:-4] in prices:raise ValueError('Duplicate or invalid Spot pair')
+        if not s.endswith('USDT') or s[:-4] not in MCP_MARKET_TOKENS or s[:-4] in prices:raise ValueError('Duplicate or invalid Spot pair')
         if isinstance(record['price'],bool):raise ValueError('Boolean Spot price')
         value=float(record['price'])
         if not (value > 0 and value < float('inf')):
             raise ValueError('Invalid price')
         prices[s[:-4]]=value
-    required = set(('PUMP' if t == 'PUMPFUN' else t) for t in (TOKENS if required_tokens is None else required_tokens))
+    required = set(('PUMP' if t == 'PUMPFUN' else t) for t in ((getattr(g,'kairos_state',{}).get('active_tokens', TOKENS) if has_app_context() else TOKENS) if required_tokens is None else required_tokens))
     if not required.issubset(prices):
         raise RuntimeError('Missing one or more Kairos assets')
     observed = data.get('as_observed_utc')
@@ -1259,7 +1263,7 @@ def build_mode_payload(slug, d, observed):
             'current_usdt':r['value'],'units':r['units'],'reserved_sell_units':r.get('reserved_sell_units',0),
             'gap_usdt':max(0.0,(r['target']-r['weight'])*d['crypto_value']),
             'c1_price':None,
-            'c2_price':None}
+            'c2_price':None, 'venue': ('Binance' if g.kairos_state.get('portfolio7') and r['token']!='HYPE' else TOKEN_VENUES.get(r['token']))}
             for r in d['rows']]
         purchase_current={'P':p,'cash':cash,'trading':trading,'cash_pct':d['usdt_pct']*100,
              'floor':approved_numeric('STRUCTURAL_USDT_TARGET')*p,'max_percent':max_percent,'reference_cap':reference_cap,'gross_non_qf_cap':max(0.0,cash-trading),'confirmed_buy_commitments':d.get('pending_buy_usdt',0),
@@ -1287,7 +1291,7 @@ def build_mode_payload(slug, d, observed):
         return {'buy_order_classifications':classes,'buy_order_states':order_states,'o2_histories':weekly_histories,'generated_at':observed,'status_badge':market_source()+' MCP · SIMULACIÓN','snapshot_note':d['note'],
             'kind':'compras', 'current':purchase_current, 'tokens':purchase_tokens,
             'venue_free_usdt':cash_from_snapshot(g.kairos_state['snapshot']),
-            'token_venues':TOKEN_VENUES,
+            'token_venues':{r['token']:r['venue'] for r in purchase_tokens},
             'o2_level_reference':'MCP_WEEKLY_PROPOSED_OR_VALIDATED_SIMULATION_ONLY',
             'forecast_o2_allocation':o2_weights, 'o2_levels':weekly_levels,
             'buy_eligibility':{t:bool(c.get('eligible',False)) for t,c in weekly_context.items()},
@@ -1592,7 +1596,7 @@ def balancer_custody_report(rows):
     reserved = {row['token']: row.get('reserved_sell_units', 0) for row in rows}
     try:
         return compare_custody(positions, state.get('custody_policy'), reserved_exchange=reserved,
-                               min_transfer_fraction=.05)
+                               min_transfer_fraction=.05, btc_hodl_only=state.get('portfolio7',False))
     except CustodyError as exc:
         app.logger.warning('Balancer custody unavailable: %s', exc)
         return {'error': 'No se pudo validar la custodia publicada. Revisa posiciones, metas por Tier y reservas SELL.'}
@@ -1684,15 +1688,16 @@ def integral_portfolio_page(mobile=False):
         active = _active_dashboard(live)
         active_tokens = {row['token'] for row in active['rows']}
         candidate_pnl = summarize_unrealized(active['rows'])
-        candidate_allocation = portfolio_allocation(candidate_rows,live['usdt_total'])
+        expected = {'PUMP' if t=='PUMPFUN' else t for t in g.kairos_state.get('active_tokens', TOKENS)}
+        candidate_allocation = portfolio_allocation(candidate_rows,live['usdt_total'],expected_tokens=expected)
         candidate_allocation['items'] = [item for item in candidate_allocation['items']
                                          if item['token'] == 'USDT' or item['token'] in active_tokens]
         candidate_categories = None
         if not mobile:
-            candidate_categories = [tier for tier in category_allocation(candidate_rows) if tier['tokens']]
+            candidate_categories = [tier for tier in category_allocation(candidate_rows,expected_tokens=expected) if tier['tokens']]
         capital_candidate = current_capital_distribution(
             candidate_rows, live['usdt_total'], live['trading_reserve'],
-            portfolio_total=live['total_value'])
+            portfolio_total=live['total_value'],expected_tokens=expected)
         if not math.isclose(capital_candidate['total'],candidate_allocation['total'],rel_tol=1e-9,abs_tol=0.01):
             raise ValueError('Allocation y capital por custodia no concilian')
         category_values={item['key']:item['value'] for item in capital_candidate['items']}
@@ -1727,6 +1732,8 @@ def integral_portfolio_page(mobile=False):
                            allocation=allocation, categories=categories, portfolio_rows=portfolio_rows,
                            btc_total=btc_total, btc_reference_price=btc_reference_price,
                            bsi_archive=bsi_archive, pri=pri, market_trend=market_trend, portfolio_diagnostic=portfolio_diagnostic,
+                           active_count=len(g.kairos_state.get('active_tokens', TOKENS)),
+                           portfolio7=g.kairos_state.get('portfolio7',False),
                            homologation=g.kairos_state.get('homologation')), 503 if mobile and portfolio_diagnostic else 200
 
 def _cycle_order_allowed(side, stage):
@@ -2686,7 +2693,7 @@ def _deployed_asset_status():
         'portfolio_goals_engine_v2039': ('kairos_sheets_features.py', ("if category=='portfolio_goals'", 'portfolio_goals_data(', 'GOAL_LIQ_KEYS')),
         'liquidity_reserves_v2041': ('liquidity_reserves.py', ('calculate_budgets(', 'derive_balancer_allocation(', 'allocation_from_master(')),
         'current_capital_donut_v2035': ('templates/portfolio_integral.html', ('Distribución actual del capital', 'data-source="02_POSICIONES_03_LIQUIDEZ_BINANCE_SPOT"', "capital_distribution['items']", 'ReservaTrading QF')),
-        'consolidated_dashboard_v2027': ('templates/portfolio_integral.html', ('id="btc-portfolio-total"', 'data-bsi-chart="archived"', 'data-portfolio-executive="12"', 'class="port-status', 'port-coin-logo')),
+        'consolidated_dashboard_v2027': ('templates/portfolio_integral.html', ('id="btc-portfolio-total"', 'data-bsi-chart="archived"', 'data-portfolio-executive=', 'class="port-status', 'port-coin-logo')),
         'consolidated_navigation_v2025': ('templates/base.html', ('href="/mode/{{ mode.slug }}"', 'global-nav-link')),
         'portfolio_allocation_v2022': ('portfolio_unrealized.py', ('def portfolio_allocation(', 'def category_allocation(', 'def pri_valuation_history(')),
         'portfolio_unrealized_chart': ('templates/portfolio_integral.html', ('data-portfolio-chart="unrealized"', 'integral-pnl-bar gain', 'integral-pnl-bar loss')),
