@@ -38,7 +38,7 @@ from kairos_sheets_features import (
 )
 
 BASE = Path(__file__).parent
-APP_VERSION = '4.11.0'  # product release; distinct from Sheets schema_version=5.0.0
+APP_VERSION = '4.11.1'  # product release; distinct from Sheets schema_version=5.0.0
 app = Flask(__name__)
 # A dedicated administrator login is required; NEVER fall back to the Basic web password.
 app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE='Strict',
@@ -279,6 +279,48 @@ def portfolio_logout():
     session.clear()  # Both user and admin levels are invalidated.
     return redirect(target, code=303)
 
+def render_partial_portfolio(raw):
+    # Only authenticated HTML GET routes enter this function. Never bind an
+    # operational state to g, and never call a writer or a certified publisher.
+    from partial_portfolio import prepare_preview, value_preview
+    from google_sheets_master import SHEETS
+    preview = prepare_preview(raw, SHEETS)
+    rows, total, observed, plan, custody = preview['rows'], None, None, None, None
+    balance = request.path.endswith('/balancer')
+    try:
+        pause = _active_mcp_pause('BINANCE_MCP_URL')
+        if pause: raise pause
+        symbols = [r['token']+'USDT' for r in rows]
+        async def quote_preview():
+            return await asyncio.wait_for(call_mcp('BINANCE_MCP_URL','get_kairos_spot_prices',{'symbols':symbols}),timeout=40)
+        spot = _accept_mcp_response('BINANCE_MCP_URL',asyncio.run(quote_preview()))
+        if spot.get('source') != 'Binance Spot':
+            raise ValueError('Unexpected preview market source')
+        stamp, prices = _validate_spot_payload(spot,required_tokens=[r['token'] for r in rows])
+        rows, total = value_preview(preview, prices)
+        observed = stamp
+    except Exception as exc:
+        app.logger.warning('Partial portfolio Spot unavailable: %s',type(exc).__name__)
+    if balance:
+        if observed is not None:
+            try:
+                from unified_balancer import consolidate
+                plan = consolidate(rows,0.,5.,preview['state'])
+            except Exception as exc:
+                app.logger.warning('Partial Balancer simulation unavailable: %s',type(exc).__name__)
+        try:
+            from custody_balancer import compare_custody
+            positions = {r['token']:dict(tier=r['tier'],hodl=r['hodl_units'],core=r['core_units'],exchange=r['exchange_units']) for r in rows}
+            # Hyperliquid HYPE is not available for Binance movements.
+            locked = {r['token']:r['exchange_units'] for r in rows if r['token']=='HYPE'}
+            custody = compare_custody(positions,preview['policy'],reserved_exchange=locked,min_transfer_fraction=.05,btc_hodl_only=True)
+        except Exception as exc:
+            app.logger.warning('Partial custody simulation unavailable: %s',type(exc).__name__)
+    return render_template('partial_portfolio.html',master=APP_VERSION,partial_preview=True,
+                           preview=preview,rows=rows,total=total,observed=observed,
+                           balance=balance,plan=plan,custody=custody)
+
+
 @app.before_request
 def bind_published_sheet():
     # The health and diagnostics endpoints remain reachable during source outages.
@@ -289,7 +331,18 @@ def bind_published_sheet():
         return None
     try:
         valuation_only = request.endpoint in ('pwa_home', 'integral_portfolio_page', 'portfolio', 'spot_refresh')
-        g.kairos_state=get_state(force=request.method != 'GET', valuation_only=valuation_only)
+        from partial_portfolio import PATHS
+        if request.method == 'GET' and request.path in PATHS and _portfolio_authorized():
+            from google_sheets_master import _remote_data, parse_master
+            raw = _remote_data()
+            try:
+                g.kairos_state = parse_master(raw,valuation_only=valuation_only)
+            except SheetDataError as exc:
+                if public_failure_code(exc) != 'SHEET_NOT_PUBLISHED':
+                    raise
+                return render_partial_portfolio(raw)
+        else:
+            g.kairos_state=get_state(force=request.method != 'GET', valuation_only=valuation_only)
         return None
     except Exception as exc:
         incident=uuid.uuid4().hex[:10]
@@ -2748,6 +2801,8 @@ def _deployed_asset_status():
     critical['btc_trend_v3038']=('app.py', ('def cached_btc_weekly_regime(', "snapshot.get('history_day_utc')", "latest_sunday=today"))
     critical['kucoin_primary_v3039']=('app.py', ("MARKET_PROVIDERS=(('KUCOIN_MCP_URL'", 'def _validate_history_bundle(', "'history_by_source'"))
     critical['history_control_v3034']=('templates/settings.html', ('id="history-refresh"','id="history-observed"'))
+    critical['portfolio7_partial_gate']=('partial_portfolio.py',('VISTA_PARCIAL_WEB_PWA_AUTORIZADA','read_only_valuation','BORRADOR'))
+    critical['portfolio7_partial_ui']=('templates/partial_portfolio.html',('data-partial-portfolio','NO CERTIFICADO','data-partial-balancer'))
     files = {}
     for key, (filename, markers) in critical.items():
         try:

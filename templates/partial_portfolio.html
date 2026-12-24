@@ -1,0 +1,74 @@
+{% extends 'base.html' %}
+{% block title %}Kairos · {{ 'Balancer' if balance else 'Portafolio' }} · Parcial{% endblock %}
+{% block head %}
+<style>
+.partial-page{max-width:1100px;margin:auto;display:grid;gap:14px}
+.partial-page .partial-warning{border:1px solid var(--amber);padding:14px;border-radius:12px;color:var(--text);background:var(--panel)}
+.partial-page .partial-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.partial-page .partial-scroll{overflow-x:auto}
+.partial-page table{width:100%;font-variant-numeric:tabular-nums}
+.partial-page td,.partial-page th{white-space:nowrap}
+.partial-page .partial-metric{font-weight:750;font-size:1.3rem;display:block;margin-top:6px}
+.partial-page .partial-note{color:var(--muted);line-height:1.5}
+</style>
+{% endblock %}
+{% macro n(v, digits=8) %}{% if v is number %}{{ ('%.*f'|format(digits,v)).rstrip('0').rstrip('.') if digits>2 else ('%.2f'|format(v)) }}{% else %}N/D{% endif %}{% endmacro %}
+{% block content %}
+<main class="partial-page" data-partial-portfolio="true" data-publication="BORRADOR">
+  <section class="partial-warning" role="status">
+    <h2>{{ 'Balancer · Portfolio 7' if balance else 'Portafolio 7' }}</h2>
+    <strong>PARCIAL · SOLO CONSULTA / SIMULACIÓN · NO CERTIFICADO</strong>
+    <p>MASTER en BORRADOR. Saldos físicos declarados; costos sujetos a conciliación. Sin órdenes ejecutables, sin transferencias y sin publicación a KairosInvest.</p>
+    <p class="partial-note">Expediente {{ preview.case }}. Diferencias de financiación y patrimonio, y dos cantidades individuales PUMP pendientes. Rotaciones BTC N/D.</p>
+    <details><summary>Detalle contable del MASTER</summary><p data-private="money">{{ preview.comment }}</p></details>
+  </section>
+  <section class="panel">
+    <div class="partial-grid">
+      <div>Valor Spot estimado <strong class="partial-metric" data-private="money">{% if total is not none %}{{ n(total,2) }} USDT{% else %}N/D{% endif %}</strong></div>
+      <div>Costo abierto provisional <strong class="partial-metric" data-private="money">{{ n(preview.cost,2) }} USDT</strong></div>
+      <div>Liquidez física declarada <strong class="partial-metric" data-private="money">{{ n(preview.cash,2) }} USDT</strong></div>
+      <div>Activos vigentes <strong class="partial-metric">{{ rows|length }} · T1 60% / T2 40%</strong></div>
+    </div>
+    <p class="partial-note">{% if observed %}Binance Spot MCP · observación {{ observed }} UTC. Valoración de las unidades declaradas, no NAV certificado.{% else %}Binance Spot MCP: N/D. Sin precios anteriores como sustitución; se muestran unidades y costos declarados.{% endif %}</p>
+    <a href="{{ request.path }}" class="btn">Actualizar consulta</a>
+  </section>
+  <section class="panel">
+    <h3>Inventario y ponderación</h3>
+    <div class="partial-scroll"><table>
+      <thead><tr><th>Token</th><th>Tier</th><th>Unidades</th><th>Spot USDT</th><th>Valor USDT</th><th>Peso</th><th>Meta</th><th>Estado</th><th>Corte declarado</th></tr></thead>
+      <tbody>{% for r in rows %}<tr><th scope="row">{{ r.token }}</th><td>{{ r.tier }}</td><td data-private="units">{{ n(r.units) }}</td><td data-public-price>{{ n(r.price) }}</td><td data-private="money">{{ n(r.value,2) }}</td><td>{{ n(r.weight*100,2)~'%' if r.weight is defined else 'N/D' }}</td><td>{{ n(r.target*100,2) }}%</td><td>{{ r.status|default('N/D') }}</td><td>{{ r.as_of }}</td></tr>{% endfor %}</tbody>
+    </table></div>
+  </section>
+  <section class="panel">
+    <h3>Custodia física y objetivos</h3>
+    <div class="partial-scroll"><table><thead><tr><th>Token</th><th>HODL</th><th>Core</th><th>Exchange</th><th>Meta H/C/E</th></tr></thead><tbody>
+      {% for r in rows %}<tr><th scope="row">{{ r.token }}</th><td data-private="units">{{ n(r.hodl_units) }}</td><td data-private="units">{{ n(r.core_units) }}</td><td data-private="units">{{ n(r.exchange_units) }}{% if r.token=='HYPE' %} (Hyperliquid transitorio){% else %} (Binance){% endif %}</td><td>{{ '100/0/0' if r.token=='BTC' else '40/30/30' if r.tier=='T1' else '0/70/30' }}%</td></tr>{% endfor %}
+    </tbody></table></div>
+    <p class="partial-note">BTC NEVER SELL. HODL y Core protegidos. HYPE permanece transitorio, no elegible para venta o rotación hasta certificar su venue Binance.</p>
+  </section>
+  {% if balance %}
+  <section class="panel" data-partial-balancer="true">
+    <h3>Simulación USDT · banda relativa ±5%</h3>
+    <p class="partial-note">Prioridad USDT; sin EMA200D. Tope de venta 30% y Exchange libre. Caja inicial cero. Ventas y compras hipotéticas brutas antes de comisiones; no generan fondos reales. No combinar con los movimientos de custodia.</p>
+    {% if plan is not none %}
+    <div class="partial-scroll"><table><thead><tr><th>Lado</th><th>Token</th><th>Unidades hipotéticas</th><th>USDT brutos</th></tr></thead><tbody>
+      {% for r in plan.sells %}<tr><td>Venta simulada</td><th scope="row">{{ r.token }}</th><td data-private="units">{{ n(r.units) }}</td><td data-private="money">{{ n(r.value,2) }}</td></tr>{% endfor %}
+      {% for r in plan.conditional_buys %}<tr><td>Compra condicionada</td><th scope="row">{{ r.token }}</th><td data-private="units">{{ n(r.units) }}</td><td data-private="money">{{ n(r.value,2) }}</td></tr>{% endfor %}
+      {% if not plan.sells and not plan.conditional_buys %}<tr><td colspan="4">Sin movimientos elegibles en esta simulación.</td></tr>{% endif %}
+    </tbody></table></div>
+    <p>Venta bruta hipotética: <span data-private="money">{{ n(plan.sale_total,2) }} USDT</span> · Compra condicionada: <span data-private="money">{{ n(plan.buy_total,2) }} USDT</span> · Remanente: <span data-private="money">{{ n(plan.remaining_budget,2) }} USDT</span></p>
+    <div class="partial-scroll"><table><thead><tr><th>Token</th><th>Peso actual</th><th>Objetivo</th><th>Peso simulado</th></tr></thead><tbody>{% for r in plan.final_weights %}<tr><th scope="row">{{ r.token }}</th><td>{{ n(r.current*100,2) }}%</td><td>{{ n(r.target*100,2) }}%</td><td>{{ n(r.post*100,2) }}%</td></tr>{% endfor %}</tbody></table></div>
+    {% else %}<p>N/D: sin valoración completa o simulación validable.</p>{% endif %}
+    <p>Acumulación BTC: N/D hasta reconstrucción y validación de las bases. Sin techo de peso BTC cuando corresponda.</p>
+  </section>
+  <section class="panel">
+    <h3>Simulación de custodia</h3>
+    {% if custody %}<div class="partial-scroll"><table><thead><tr><th>Token</th><th>Origen</th><th>Destino</th><th>Unidades</th></tr></thead><tbody>
+    {% for m in custody.transfers %}<tr><th scope="row">{{ m.token }}</th><td>{{ m.source }}</td><td>{{ m.destination }}</td><td data-private="units">{{ m.units }}</td></tr>{% else %}<tr><td colspan="4">Sin movimientos permitidos por la política y tolerancia actuales.</td></tr>{% endfor %}
+    </tbody></table></div><p class="partial-note">Comparación separada con inventario declarado; no ejecutar. Se respeta la tolerancia vigente del motor de custodia y no se extrae HODL/Core.</p>{% else %}<p>N/D: comparación no verificable.</p>{% endif %}
+    <p>HYPE: migración Hyperliquid → Binance pendiente de confirmación; no se considera caja ni inventario Binance libre.</p>
+  </section>
+  {% endif %}
+  <p class="partial-note">Fuente: KairosCripto_MASTER · 02_POSICIONES, 03_LIQUIDEZ, 04_CUSTODIA y 12_PARAMETROS_KAIROS. Vista interna autenticada; ningún snapshot operativo ni API de órdenes se habilita con este borrador.</p>
+</main>
+{% endblock %}

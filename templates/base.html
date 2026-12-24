@@ -194,9 +194,9 @@
         {% if not request.path.startswith('/pwa/') %}<a class="tool-icon {{ 'active' if request.path == '/settings' else '' }}" href="{{ url_for('settings_page') }}" aria-label="Configuración de Kairos" title="Configuración y mantenimiento del Master">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9.5 3 .6 2.1c.6.2 1.1.5 1.6.9L14 5l2 2-1 2.3c.4.5.7 1 .9 1.6L18 11v3l-2.1.6c-.2.6-.5 1.1-.9 1.6l1 2.3-2 2-2.3-1c-.5.4-1 .7-1.6.9L9.5 22h-3l-.6-2.1c-.6-.2-1.1-.5-1.6-.9l-2.3 1-2-2 1-2.3c-.4-.5-.7-1-.9-1.6L-2 14v-3l2.1-.6c.2-.6.5-1.1.9-1.6L0 6.5l2-2 2.3 1c.5-.4 1-.7 1.6-.9L6.5 3Z" transform="translate(3,0)"/><circle cx="11" cy="12.5" r="3"/></svg>
         </a>{% endif %}
-        <button type="button" class="tool-icon spot-refresh-btn" id="spot-refresh" data-csrf="{{ session.get('csrf_token','') }}" aria-label="Actualizar Spot" title="Actualizar Spot" aria-describedby="spot-observed">
+        {% if not partial_preview %}<button type="button" class="tool-icon spot-refresh-btn" id="spot-refresh" data-csrf="{{ session.get('csrf_token','') }}" aria-label="Actualizar Spot" title="Actualizar Spot" aria-describedby="spot-observed">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.4 6M20 5v6h-6"/></svg>
-        </button>
+        </button>{% endif %}
         <form method="post" action="{{ url_for('portfolio_logout', next='pwa') if request.path.startswith('/pwa/') else url_for('portfolio_logout') }}" class="session-exit">
           <input type="hidden" name="csrf" value="{{ portfolio_csrf }}">
           <button type="submit" class="btn">Cerrar sesión</button>
@@ -222,10 +222,10 @@
     </nav>
 
     </div>
-    {% if portfolio_authenticated %}<p id="spot-observed" class="spot-observed" aria-live="polite">Spot: consultando estado…</p>{% endif %}
+    {% if portfolio_authenticated and not partial_preview %}<p id="spot-observed" class="spot-observed" aria-live="polite">Spot: consultando estado…</p>{% endif %}
     {% block content %}{% endblock %}
   </div>
-  {% if portfolio_authenticated %}<script defer src="{{ url_for('static', filename='spot_refresh.js') }}?v={{ master }}"></script>{% endif %}
+  {% if portfolio_authenticated and not partial_preview %}<script defer src="{{ url_for('static', filename='spot_refresh.js') }}?v={{ master }}"></script>{% endif %}
   <script defer src="{{ url_for('static', filename='table_sort.js') }}"></script>
   <script defer src="{{ url_for('static', filename='theme.js') }}"></script>
   <script defer src="{{ url_for('static', filename='tooltips.js') }}?v={{ master }}"></script>
