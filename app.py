@@ -38,7 +38,7 @@ from kairos_sheets_features import (
 )
 
 BASE = Path(__file__).parent
-APP_VERSION = '4.13.0'  # product release; distinct from Sheets schema_version=5.0.0
+APP_VERSION = '4.13.1'  # product release; distinct from Sheets schema_version=5.0.0
 app = Flask(__name__)
 # A dedicated administrator login is required; NEVER fall back to the Basic web password.
 app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE='Strict',
@@ -322,6 +322,29 @@ def render_partial_portfolio(raw, *, certified=False):
                            balance=balance,plan=plan,custody=custody,certified=certified,orders_preview=orders_preview)
 
 
+def _safe_failure_location(exc):
+    # Static code locations only, never raw exception messages or locals.
+    tb=exc.__traceback__
+    frames=[]
+    while tb is not None:
+        code=tb.tb_frame.f_code
+        name=Path(code.co_filename).name
+        if name.endswith(('.py','.html')):
+            frames.append(f'{name}:{tb.tb_lineno}:{code.co_name}')
+        tb=tb.tb_next
+    return '>'.join(frames[-5:]) or 'unknown'
+
+
+def _request_failure_code(exc, stage):
+    if isinstance(exc, SheetDataError):
+        return public_failure_code(exc)
+    if stage in ('remote','state_load'):
+        if isinstance(exc, (requests.exceptions.RequestException, OSError)) or type(exc).__module__.startswith('google.auth.exceptions'):
+            return 'GOOGLE_TRANSPORT_OR_AUTH_ERROR'
+        return 'GOOGLE_READER_INTERNAL_ERROR'
+    return 'PORTFOLIO_RENDER_INTERNAL_ERROR' if stage == 'render' else 'GOOGLE_READER_INTERNAL_ERROR'
+
+
 @app.before_request
 def bind_published_sheet():
     # The health and diagnostics endpoints remain reachable during source outages.
@@ -330,29 +353,36 @@ def bind_published_sheet():
                  '/api/history/refresh','/api/market-status','/api/modes','/api/hype-macro','/api/sheets-status', '/api/mcp-refresh', '/api/health/diagnostics'}
     if request.endpoint in ('legacy_trade_page', 'pwa_forecast_redirect', 'pwa_launch') or request.path in independent or request.path in ('/','/login','/logout','/admin/login','/api/admin/session','/pwa','/pwa/sw.js') or request.path=='/settings' or request.path.startswith('/static/'):
         return None
+    stage='route'
     try:
         valuation_only = request.endpoint in ('pwa_home', 'integral_portfolio_page', 'portfolio', 'spot_refresh')
         from partial_portfolio import PATHS
         if request.method == 'GET' and request.path in PATHS.union(('/mode/ordenes','/pwa/ordenes')) and _portfolio_authorized():
             from google_sheets_master import _remote_data, parse_master
+            stage='remote'
             raw = _remote_data()
+            stage='parse'
             try:
                 state = parse_master(raw,valuation_only=valuation_only)
                 if state.get('accounting_qualification'):
+                    stage='render'
                     return render_partial_portfolio(raw,certified=True)
                 g.kairos_state = state
             except SheetDataError as exc:
                 if public_failure_code(exc) != 'SHEET_NOT_PUBLISHED' or request.path not in PATHS:
                     raise
+                stage='render'
                 return render_partial_portfolio(raw)
         else:
+            stage='state_load'
             g.kairos_state=get_state(force=request.method != 'GET', valuation_only=valuation_only)
             if g.kairos_state.get('accounting_qualification') and request.method!='GET' and request.path.startswith(('/api/orders/','/api/settings/')):
                 return jsonify({'status':'READ_ONLY_QUALIFIED','reason':'Certificación contable con salvedades; gestión y cambios operativos bloqueados.'}),409
         return None
     except Exception as exc:
         incident=uuid.uuid4().hex[:10]
-        app.logger.error('Kairos Sheets DATA_ERROR id=%s category=%s class=%s',incident,public_failure_code(exc),type(exc).__name__)
+        category=_request_failure_code(exc,stage)
+        app.logger.error('Kairos Sheets DATA_ERROR id=%s category=%s class=%s stage=%s location=%s',incident,category,type(exc).__name__,stage,_safe_failure_location(exc))
         if (public_failure_code(exc)=='SHEET_NOT_PUBLISHED'
                 and request.method=='GET' and _portfolio_authorized()
                 and request.path in ('/mode/ordenes','/pwa/ordenes','/mode/historial','/pwa/historial')):
@@ -364,9 +394,13 @@ def bind_published_sheet():
         msg=('El MASTER permanece en BORRADOR. Las funciones que requieren un snapshot PUBLICADO y conciliado están bloqueadas; no se usan datos locales.'
              if public_failure_code(exc)=='SHEET_NOT_PUBLISHED' else
              'Google Sheets Master no disponible o no cumple el esquema PUBLICADO 5.0.0. No se utilizan snapshots locales.')
+        if category=='PORTFOLIO_RENDER_INTERNAL_ERROR':
+            msg='Error interno de presentación. El inventario no se sustituye ni se modifica.'
+        elif category=='GOOGLE_READER_INTERNAL_ERROR':
+            msg='Error interno del lector del MASTER. No se utilizan snapshots locales.'
         if request.path.startswith('/api/'):
-            return jsonify({'status':'DATA_ERROR','origin':'GOOGLE_SHEETS','reason':msg,'category':public_failure_code(exc),'error_id':incident}),503
-        return render_template('sheet_error.html',master=APP_VERSION,error_id=incident,message=msg,error_category=public_failure_code(exc)),503
+            return jsonify({'status':'DATA_ERROR','origin':'GOOGLE_SHEETS','reason':msg,'category':category,'error_id':incident}),503
+        return render_template('sheet_error.html',master=APP_VERSION,error_id=incident,message=msg,error_category=category),503
 
 @app.after_request
 def headers(resp):
@@ -520,8 +554,11 @@ def _backup_allowed(exc):
     return False
 
 def market_source():
+    # Label only; missing observations never substitute prices.
     with _BINANCE_SNAPSHOT_LOCK:
-        return (_BINANCE_SNAPSHOT or {}).get('spot',{}).get('source','KuCoin Spot')
+        snapshot = _BINANCE_SNAPSHOT
+        spot = snapshot.get('spot') if isinstance(snapshot, dict) else None
+        return (spot.get('source') or 'KuCoin Spot') if isinstance(spot, dict) else 'KuCoin Spot'
 
 def _save_snapshot(result):
     # Called under the snapshot lock; no remote requests while holding it.
@@ -3094,25 +3131,59 @@ def modes_api():
                     'modes':[dict(m, availability='PRELIMINARY_PAGE') for m in MODE_DEFS if m['slug'] in ENABLED_MODE_SLUGS]})
 
 def _qualified_release_preflight():
-    # One read-only startup probe. Log status only; do not expose balances, order IDs,
-    # raw exceptions or Google credentials. Never publish or write here.
-    from google_sheets_master import _remote_data, preflight_qualified_publication, parse_master
+    # Invoked only in the Gunicorn worker, after fork. Read-only live validation.
+    from google_sheets_master import _remote_data, preflight_qualified_publication, parse_master, homologation_certificate
+    stage='remote'
     try:
         raw=_remote_data()
+        stage='parse'
+        from google_sheets_master import SHEETS
+        control={r[0]:r[1] for r in raw[SHEETS['control']] if len(r)>1 and r[0]}
+        if control.get('estado_publicacion')=='PUBLICADO':
+            state=parse_master(raw)
+            if not state.get('accounting_qualification'):
+                app.logger.info('KCR_QUALIFIED_PREFLIGHT NOT_APPLICABLE')
+                return
+            valuation=parse_master(raw,valuation_only=True)
+            if valuation['control']['snapshot_id']!=state['control']['snapshot_id']:
+                raise SheetDataError('publication identity mismatch')
+            if state.get('read_only_valuation') or state.get('workflow_pending') or state.get('unreconciled_fills'):
+                raise SheetDataError('qualified accounting: live publication gate failed')
+            cert=homologation_certificate(state,state['control']['snapshot_id'],state['control']['publicado_utc'],datetime.now(timezone.utc).isoformat())
+            if cert[-1]!='BASE_CONTABLE_VALIDADA_CON_SALVEDADES' or (state.get('homologation') or {}).get('status')!='CURRENT':
+                raise SheetDataError('qualified accounting: live certification evidence mismatch')
+            from partial_portfolio import prepare_preview
+            stage='preview'
+            preview=prepare_preview(raw,SHEETS,certified=True)
+            if len(preview['rows'])!=len(state['active_tokens']):
+                raise SheetDataError('qualified accounting: preview universe mismatch')
+            app.logger.warning('KCR_QUALIFIED_PREFLIGHT PASS LIVE_PUBLISHED_WITH_EXCEPTIONS')
+            stage='smoke'
+            # Internal ephemeral Flask client, GET only, no external session.
+            if not app.secret_key or not os.getenv('KAIROS_WEB_PASSWORD'):
+                app.logger.warning('KCR_V4131_SMOKE BLOCKED AUTH_NOT_CONFIGURED')
+                return
+            client=app.test_client()
+            now=time.time()
+            with client.session_transaction(base_url='https://localhost') as local_session:
+                local_session.update(kairos_portfolio=True,portfolio_remember_me=False,
+                    portfolio_credential_tag=_credential_tag('portfolio'),
+                    portfolio_login_at=now,portfolio_seen_at=now,
+                    csrf_token=secrets.token_urlsafe(32),logout_csrf=secrets.token_urlsafe(32))
+            for prefix in ('/pwa','/mode'):
+                for page in ('portafolio','balancer','ordenes','historial'):
+                    path=prefix+'/'+page
+                    response=client.get(path,base_url='https://localhost')
+                    body=response.get_data(as_text=True)
+                    marker='data-publication="PUBLICADO"' if page!='historial' else None
+                    ok=response.status_code==200 and (marker is None or marker in body) and 'DATA ERROR' not in body
+                    app.logger.warning('KCR_V4131_SMOKE %s path=%s http=%s', 'PASS' if ok else 'FAIL',path,response.status_code)
+            return
         result=preflight_qualified_publication(raw)
-        if result is not None:
-            app.logger.warning('KCR_QUALIFIED_PREFLIGHT PASS BASE_CONTABLE_CON_SALVEDADES')
-        else:
-            app.logger.info('KCR_QUALIFIED_PREFLIGHT NOT_APPLICABLE')
+        app.logger.warning('KCR_QUALIFIED_PREFLIGHT PASS BASE_CONTABLE_CON_SALVEDADES' if result is not None else 'KCR_QUALIFIED_PREFLIGHT NOT_APPLICABLE')
     except Exception as exc:
-        # Only static validation messages or row numbers; no raw financial data.
-        import re
-        safe=re.fullmatch(r'(?:orders|fills): [A-Za-z0-9 _;/-]+(?: at row [0-9]+)?',str(exc))
-        detail=str(exc) if safe else public_failure_code(exc)
-        app.logger.error('KCR_QUALIFIED_PREFLIGHT FAIL category=%s class=%s',detail,type(exc).__name__)
+        app.logger.error('KCR_QUALIFIED_PREFLIGHT FAIL stage=%s category=%s class=%s location=%s',stage,_request_failure_code(exc,stage),type(exc).__name__,_safe_failure_location(exc))
 
-if os.getenv('RENDER','').lower()=='true':
-    threading.Thread(target=_qualified_release_preflight,daemon=True,name='qualified-accounting-preflight').start()
 
 if __name__=='__main__':
     app.run(host='0.0.0.0',port=int(os.environ.get('PORT','10000')))
